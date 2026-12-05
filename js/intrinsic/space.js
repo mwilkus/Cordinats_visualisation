@@ -168,7 +168,7 @@
       this._V = new Array(this.names.length).fill(0);
     }
 
-    setParam(k, v) { this.pvals[k] = v; this.metric.setParams(this.pvals); this._sigCache = null; }
+    setParam(k, v) { this.pvals[k] = v; this.metric.setParams(this.pvals); this._sigCache = null; this._iK = null; }
 
     range(i) { return this._bounds[i].map(f => f(this.pvals)); }
 
@@ -231,6 +231,55 @@
       for (let k = 0; k < this.pvals.length; k++) V[this.n + k] = this.pvals[k];
       const d = this._jac(V);
       return [[d[0], d[2], d[4]], [d[1], d[3], d[5]]]; // E_i (Cartesian)
+    }
+
+    /**
+     * Fast evaluator u -> curvature scalar for backgrounds: 'K' (2D), 'scalar' or 'kretschmann'.
+     * Uses the compiled symbolic expression once the symbolic curvature is known (orders of
+     * magnitude faster than the numeric tensor), the numeric route until then.
+     * Returns {f, symbolic}.
+     */
+    curvatureFn(mode) {
+      this._cfn = this._cfn || {};
+      const S = this._sym && this._sym.curvature, B = this._sym && this._sym.basic;
+      const symReady = !!(S && S.__done && B && B.__done);
+      const key = mode + (symReady ? ':sym' : ':num');
+      if (this._cfn[key]) return this._cfn[key];
+      const V = new Array(this.names.length).fill(0);
+      const wrap = g => u => {
+        for (let i = 0; i < this.n; i++) V[i] = u[i];
+        for (let k = 0; k < this.pvals.length; k++) V[this.n + k] = this.pvals[k];
+        return g(V);
+      };
+      let out = null;
+      if (symReady) {
+        try {
+          const R = S.__val, b = B.__val;
+          let node = null;
+          if (mode === 'K' && R.K) node = R.K;
+          else if (mode === 'scalar') node = R.scalar;
+          else if (mode === 'kretschmann' && b.diag) {
+            // diagonal metric: R_abcd R^abcd = 4 Σ_(ab)<=(cd) m R_abcd² g^aa g^bb g^cc g^dd, m = 1 or 2
+            const terms = [];
+            R.Rlow.forEach(c => {
+              if (CV.isZeroNode(c.node)) return;
+              const [p, q, r, s] = c.idx;
+              const m = (p === r && q === s) ? 4 : 8;
+              terms.push(m + '*(' + c.node.toString() + ')^2*' + [p, q, r, s].map(i => '(' + b.gi[i][i].toString() + ')').join('*'));
+            });
+            node = math.parse(terms.length ? terms.join('+') : '0');
+          }
+          if (node) out = { f: wrap(CV.compileNode(node, this.names)), symbolic: true };
+        } catch (e) { out = null; }
+      }
+      if (!out) {
+        const m = this.metric;
+        out = { symbolic: false, f: mode === 'K' ? (u => m.gaussK(u)) : mode === 'kretschmann'
+          ? (u => { const r = m.at(u, { kretschmann: true }); return r.ok ? r.kretschmann : NaN; })
+          : (u => { const r = m.at(u); return r.ok ? r.scalar : NaN; }) };
+      }
+      this._cfn[key] = out;
+      return out;
     }
 
     _samples(count, seed) {

@@ -174,25 +174,21 @@
       const view = [this.k, this.cx, this.cy, this.w, this.h].join('|');
       const fresh = this._bg && this._bgContent === content && this._bgViewKey === view;
       const dom = this._domainPath(st);
-      let draw = null;
-      if (!fresh) {
-        if (this._bg && this._bgView) {
-          // show the previous image moved/scaled to the new view while the new one is computed
-          const o = this._bgView, f = this.k / o.k;
-          draw = () => c.drawImage(this._bg, this.cx - o.cx * f, this.cy - o.cy * f, o.w * f, o.h * f);
-        }
+      if (!fresh && this._bgWant !== content + '#' + view) {
+        // (re)start the progressive computation; view changes wait for a short pause (panning)
+        this._bgWant = content + '#' + view;
         clearTimeout(this._bgTimer);
-        const delay = this._bg ? 140 : 0;
-        const job = () => { this._computeBackground(st, content, view); this.request(); };
-        if (delay) this._bgTimer = setTimeout(job, delay); else { job(); draw = null; }
+        this._bgToken = (this._bgToken || 0) + 1;
+        const delay = this._bg && this._bgContent === content ? 90 : 0;
+        this._bgTimer = setTimeout(() => this._runBackground(content, view), delay);
       }
-      if (!draw && this._bg && this._bgContent === content) draw = () => c.drawImage(this._bg, 0, 0, this.w, this.h);
-      // the curvature image is smooth but coarse: clip it to the exact outline of the domain
-      if (draw) {
+      if (this._bg && this._bgView) {
+        const o = this._bgView, f = this.k / o.k;
         c.save();
         if (dom) c.clip(dom);
         c.imageSmoothingEnabled = true;
-        draw();
+        if (fresh) c.drawImage(this._bg, 0, 0, this.w, this.h);
+        else c.drawImage(this._bg, this.cx - o.cx * f, this.cy - o.cy * f, o.w * f, o.h * f);
         c.restore();
       }
       if (dom) {
@@ -206,6 +202,120 @@
         c.stroke(dom);
         c.restore();
       }
+    }
+
+    /** Compute the curvature image in slices (never blocking for more than ~12 ms): a coarse
+        pass first, then the fine one. A newer request cancels a running one. */
+    _runBackground(content, view) {
+      const token = this._bgToken;
+      const st = this.cb.getState();
+      const sp = this.space;
+      const mode = st.bg;
+      const [a, b] = st.axes;
+      const kre = mode === 'kretschmann';
+      const cfn = mode === 'none' ? null : sp.curvatureFn(mode);
+      const fn = cfn && cfn.f;
+      // the compiled symbolic scalar is much faster: once this image is done, derive it in the
+      // background and recompute with it (later pans and parameter changes are then cheap)
+      const wantSym = cfn && !cfn.symbolic;
+      const cells = sp.n === 2 ? [14, 4] : [28, 6];
+      const view0 = { k: this.k, cx: this.cx, cy: this.cy, w: this.w, h: this.h };
+      let pass = 0;
+      let job = null;
+      const init = () => {
+        const cell = cells[pass];
+        const W = Math.ceil(view0.w / cell), H = Math.ceil(view0.h / cell);
+        job = { cell, W, H, row: 0, vals: new Float64Array(W * H).fill(NaN), clamped: new Uint8Array(W * H) };
+      };
+      const toWorld = (sx, sy) => [(sx - view0.cx) / view0.k, (view0.cy - sy) / view0.k];
+      const u = st.point.slice();
+      const step = () => {
+        if (token !== this._bgToken || this.space !== sp) return;
+        const t0 = performance.now();
+        const { cell, W, H, vals, clamped } = job;
+        while (job.row < H && performance.now() - t0 < 12) {
+          const j = job.row++;
+          for (let i = 0; i < W; i++) {
+            const p = toWorld((i + 0.5) * cell, (j + 0.5) * cell);
+            const q = this.fromPlane(p[0], p[1], st);
+            u[a] = q[0]; u[b] = q[1];
+            const id = j * W + i;
+            if (!sp.inDomain(u)) {
+              // just outside: use the nearest domain point so the smoothed colours reach the edge
+              for (const t of [a, b]) {
+                if (sp.coords[t].periodic) continue;
+                const [lo, hi] = sp.range(t);
+                const span = Number.isFinite(hi - lo) ? hi - lo : 1;
+                u[t] = Math.min(hi - 2e-3 * span, Math.max(lo + 2e-3 * span, u[t]));
+              }
+              clamped[id] = 1;
+            }
+            if (fn) vals[id] = fn(u);
+          }
+        }
+        if (job.row < H) { setTimeout(step, 0); return; }
+        this._finishBackground(job, mode, kre, content, view, view0);
+        if (pass === 0 && wantSym && !(sp.n === 2 && mode === 'K')) {
+          // the numeric tensor is expensive here: show the coarse image, derive the symbolic scalar,
+          // then compute the fine image with it (numeric fallback if the symbolic route fails)
+          sp.symbolic('curvature').then(() => {
+            if (token !== this._bgToken || this.space !== sp) return;
+            this._bgWant = null; this._bgContent = null; this.request();
+          }, () => {
+            if (token !== this._bgToken || this.space !== sp) return;
+            pass = 1; init(); setTimeout(step, 0);
+          });
+          return;
+        }
+        if (++pass < cells.length) { init(); setTimeout(step, 0); return; }
+        if (wantSym) {
+          sp.symbolic('curvature').then(() => {
+            if (this.space === sp && sp.curvatureFn(mode).symbolic) { this._bgWant = null; this._bgContent = null; this.request(); }
+          }, () => {});
+        }
+      };
+      init();
+      step();
+    }
+
+    _finishBackground(job, mode, kre, content, view, view0) {
+      const { W, H, vals, clamped } = job;
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const bc = cv.getContext('2d');
+      const img = bc.createImageData(W, H);
+      let scale = 0, lo = Infinity, hi = -Infinity, klo = 0, khi = 0;
+      if (mode !== 'none') {
+        const abs = [];
+        vals.forEach((v, id) => { if (Number.isFinite(v) && !clamped[id]) { abs.push(Math.abs(v)); lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+        scale = CV.quantile(abs, 0.95);
+        if (kre) {
+          // Kretschmann spans orders of magnitude (r^-6): colour by its logarithm
+          const pos = abs.filter(v => v > 0);
+          klo = CV.quantile(pos, 0.02); khi = CV.quantile(pos, 0.995);
+        }
+        if (!(scale > 1e-12 * Math.max(1, CV.quantile(abs, 1) || 0))) scale = 0;
+        const lk = khi > klo && klo > 0 ? Math.log(khi / klo) : 0;
+        for (let id = 0; id < W * H; id++) {
+          const v = vals[id];
+          if (!Number.isFinite(v)) continue;
+          let cc, al;
+          if (kre) {
+            cc = CV.seqRGB(lk ? Math.min(1, Math.log(Math.max(klo, Math.abs(v)) / klo) / lk) : 0); al = 130;
+          } else {
+            const t = scale > 0 ? v / scale : 0;
+            cc = CV.curvRGB(t); al = Math.round(115 * Math.pow(Math.min(1, Math.abs(t)), 0.7));
+          }
+          img.data[id * 4] = cc[0]; img.data[id * 4 + 1] = cc[1]; img.data[id * 4 + 2] = cc[2]; img.data[id * 4 + 3] = al;
+        }
+      }
+      bc.putImageData(img, 0, 0);
+      this._bg = cv;
+      this._bgContent = content; this._bgViewKey = view;
+      this._bgView = view0;
+      this.bgInfo = { mode, scale, lo, hi, klo, khi };
+      if (this.cb.onBgInfo) this.cb.onBgInfo(this.bgInfo);
+      this.request();
     }
 
     /** Outline of the coordinate domain of the displayed pair, as a screen-space Path2D
@@ -246,79 +356,6 @@
         for (let t = 0; t < 2; t++) { lo[t] = Math.min(lo[t], q[t]); hi[t] = Math.max(hi[t], q[t]); }
       }
       return [[lo[0], hi[0]], [lo[1], hi[1]]];
-    }
-
-    _computeBackground(stIn, content, view) {
-      const st = this.cb.getState() || stIn;
-      const sp = this.space;
-      const mode = st.bg;
-      const [a, b] = st.axes;
-      const cell = sp.n === 2 ? 4 : 8;
-      const W = Math.ceil(this.w / cell), H = Math.ceil(this.h / cell);
-      if (!this._bg) this._bg = document.createElement('canvas');
-      this._bg.width = W; this._bg.height = H;
-      const bc = this._bg.getContext('2d');
-      const img = bc.createImageData(W, H);
-      const vals = new Float64Array(W * H);
-      const inside = new Uint8Array(W * H);
-      const clamped = new Uint8Array(W * H);
-      const u = st.point.slice();
-      const kre = mode === 'kretschmann';
-      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-        const p = this.toWorld((i + 0.5) * cell, (j + 0.5) * cell);
-        const q = this.fromPlane(p[0], p[1], st);
-        u[a] = q[0]; u[b] = q[1];
-        const id = j * W + i;
-        vals[id] = NaN;
-        if (!sp.inDomain(u)) {
-          // just outside: use the nearest domain point so the smoothed colours reach the edge
-          for (const t of [a, b]) {
-            if (sp.coords[t].periodic) continue;
-            const [lo, hi] = sp.range(t);
-            const span = Number.isFinite(hi - lo) ? hi - lo : 1;
-            const eps = 2e-3 * span;
-            u[t] = Math.min(hi - eps, Math.max(lo + eps, u[t]));
-          }
-          clamped[id] = 1;
-        }
-        inside[id] = 1;
-        if (mode === 'none') continue;
-        const r = sp.metric.at(u, kre ? { kretschmann: true } : null);
-        vals[id] = !r.ok ? NaN : kre ? r.kretschmann : mode === 'scalar' ? r.scalar : r.K;
-      }
-      let scale = 0, lo = Infinity, hi = -Infinity;
-      if (mode !== 'none') {
-        const abs = [];
-        vals.forEach((v, id) => { if (Number.isFinite(v) && !clamped[id]) { abs.push(Math.abs(v)); lo = Math.min(lo, v); hi = Math.max(hi, v); } });
-        scale = CV.quantile(abs, 0.95);
-        if (kre) {
-          // Kretschmann spans orders of magnitude (r^-6): colour by its logarithm
-          const pos = abs.filter(v => v > 0);
-          this._klo = CV.quantile(pos, 0.02); this._khi = CV.quantile(pos, 0.995);
-        }
-        if (!(scale > 1e-12 * Math.max(1, CV.quantile(abs, 1) || 0))) scale = 0;
-      }
-      for (let id = 0; id < W * H; id++) {
-        let r = 0, g = 0, bl = 0, al = 0;
-        if (inside[id] && mode !== 'none' && Number.isFinite(vals[id])) {
-          const t = scale > 0 ? vals[id] / scale : 0;
-          if (kre) {
-            const lo = this._klo, hi = this._khi;
-            const tl = hi > lo && lo > 0 ? Math.log(Math.max(lo, Math.abs(vals[id])) / lo) / Math.log(hi / lo) : 0;
-            const cc = CV.seqRGB(Math.min(1, tl));
-            r = cc[0]; g = cc[1]; bl = cc[2]; al = 130;
-          } else {
-            const cc = CV.curvRGB(t);
-            r = cc[0]; g = cc[1]; bl = cc[2]; al = Math.round(115 * Math.pow(Math.min(1, Math.abs(t)), 0.7));
-          }
-        }
-        img.data[id * 4] = r; img.data[id * 4 + 1] = g; img.data[id * 4 + 2] = bl; img.data[id * 4 + 3] = al;
-      }
-      bc.putImageData(img, 0, 0);
-      this._bgContent = content; this._bgViewKey = view;
-      this._bgView = { k: this.k, cx: this.cx, cy: this.cy, w: this.w, h: this.h };
-      this.bgInfo = { mode, scale, lo, hi, klo: this._klo, khi: this._khi };
-      if (this.cb.onBgInfo) this.cb.onBgInfo(this.bgInfo);
     }
 
     _polyline(pts, st, color, width, dash) {

@@ -76,7 +76,7 @@
    * and with the small-ρ expansion 2πρ(1 − Kρ²/6) (Bertrand–Diguet–Puiseux).
    */
   function fan(space, u0, axes, N, rho, opts) {
-    const sub = (opts && opts.sub) || 8;
+    const sub = (opts && opts.sub) || 6;
     const fast = !!(opts && opts.fast);
     const gOpts = fast ? { maxPts: 400, rtol: 1e-6, hmax: rho / 30 } : { maxPts: 1500, rtol: 1e-8, hmax: rho / 80 };
     const fr = planeFrame(space, u0, axes);
@@ -99,7 +99,7 @@
         for (let q = 1; q <= sub; q++) {
           const psi = 2 * Math.PI * (k + q / sub) / N;
           const v = fr[0].map((x, i) => Math.cos(psi) * x + Math.sin(psi) * fr[1][i]);
-          const gq = q === sub ? null : geodesic(space, u0, v, rho, [], { maxPts: 1500, rtol: 1e-8 });
+          const gq = q === sub ? null : geodesic(space, u0, v, rho, [], { maxPts: 600, rtol: 1e-8, hmax: rho / 16 }); // endpoint only
           const cur = q === sub ? ends[(k + 1) % N] : gq.pts[gq.pts.length - 1].u;
           const du = cur.map((x, i) => {
             let d = x - prev[i];
