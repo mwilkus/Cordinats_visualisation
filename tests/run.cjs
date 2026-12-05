@@ -156,6 +156,22 @@ test('holonomy around a latitude circle = 2 pi (1 - cos theta0) = integral of K 
     check(hel.K < 0, 'helicoid K < 0');
     near(hel.Kint, hel.K, 1e-6, 'helicoid egregium');
   });
+  test('Frenet-Serret and geodesic curvature of coordinate curves', async () => {
+    const sys = id => new CV.CoordSystem(CV.BUILTIN_SYSTEMS.find(d => d.id === id));
+    const hel = sys('helical'); // z-curves at fixed r, theta are helices r(cos(theta+kz), sin(theta+kz), z)
+    const u = [1.5, 0.6, 0.5], k = 0.6;
+    const z = CV.curveFrenet(hel, u, 2);
+    near(z.kappa, 1.5 * k * k / (1 + 1.5 ** 2 * k * k), 1e-6, 'helix curvature');
+    near(Math.abs(z.tau), k / (1 + 1.5 ** 2 * k * k), 1e-5, 'helix torsion');
+    const sph = sys('spherical');
+    const s = CV.surfaceAt(sph, [2, 0.9, 0.7], 0);
+    const mer = CV.curveFrenet(sph, [2, 0.9, 0.7], 1, s.N); // meridian: great circle, a geodesic
+    near(mer.kg, 0, 1e-9, 'meridian is a geodesic'); near(Math.abs(mer.kn), 0.5, 1e-9, 'meridian normal curvature');
+    const lat = CV.curveFrenet(sph, [2, 0.9, 0.7], 2, s.N); // latitude circle
+    near(lat.kappa, 1 / (2 * Math.sin(0.9)), 1e-6, 'latitude curvature');
+    near(Math.abs(lat.kg), Math.cos(0.9) / (2 * Math.sin(0.9)), 1e-6, 'latitude geodesic curvature');
+    near(lat.kn * lat.kn + lat.kg * lat.kg, lat.kappa * lat.kappa, 1e-6, 'kappa^2 = kn^2 + kg^2');
+  });
   test('symbolic surface: sphere rho = const', async () => {
     const sph = new CV.CoordSystem(CV.BUILTIN_SYSTEMS.find(d => d.id === 'spherical'));
     const r = await CV.surfaceSym(sph, 0);

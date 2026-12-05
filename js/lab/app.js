@@ -1229,6 +1229,27 @@
       }
       html += block('Third form and Codazzi equations', '', cz);
     }
+    // curves: Frenet-Serret for the coordinate curves through P, normal/geodesic curvature on the surface
+    if (!alg) {
+      const rows = [];
+      for (let q = 0; q < 3; q++) {
+        const onS = q !== k;
+        const fr = CV.curveFrenet(sys, u, q, onS ? s.N : null);
+        if (!fr.ok) continue;
+        let line = ct[q] + '\\text{-curve}:\\quad \\kappa = ' + fmt(fr.kappa) + ',\\;\\; \\tau = ' + fmt(Math.abs(fr.tau) < 1e-9 ? 0 : fr.tau);
+        rows.push(texStr(line, true));
+        if (onS) rows.push(texStr('\\kappa_{(n)} = ' + fmt(fr.kn) + ',\\qquad \\kappa_{(g)} = ' + fmt(Math.abs(fr.kg) < 1e-12 ? 0 : fr.kg), true));
+        if (onS) {
+          const al2 = q === i ? 0 : 1;
+          rows.push('<p class="cap">' + texStr('\\kappa_{(n)}^2 + \\kappa_{(g)}^2 - \\kappa^2 = ' + fmt(fr.kn * fr.kn + fr.kg * fr.kg - fr.kappa * fr.kappa, 2)) +
+            ' · κ<sub>(n)</sub> = b<sub>αα</sub>/a<sub>αα</sub> = ' + plain(s.b[al2][al2] / s.a[al2][al2], 5) +
+            (Math.abs(fr.kg) < 1e-9 ? ' · <span class="ok-line">κ<sub>(g)</sub> = 0: this coordinate curve is a geodesic of the surface</span>' : '') + '</p>');
+        }
+      }
+      html += block('Curves through P: Frenet–Serret, normal and geodesic curvature',
+        'Each coordinate curve through P is a space curve with Frenet frame T, N, B: dT/ds = κN, dN/ds = −κT + τB, dB/ds = −τN. For the two curves lying on the surface ' + texStr(ct[k] + '=\\text{const}') +
+        ' the curvature vector κN splits into the normal curvature κ<sub>(n)</sub> (along the surface normal) and the geodesic curvature κ<sub>(g)</sub> (in the tangent plane): κ² = κ<sub>(n)</sub>² + κ<sub>(g)</sub>². A curve with κ<sub>(g)</sub> = 0 is a geodesic of the surface.', rows.join(''));
+    }
     // Theorema Egregium
     let te = '';
     if (alg) {

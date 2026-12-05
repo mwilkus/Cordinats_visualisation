@@ -164,6 +164,40 @@
   };
 
   /**
+   * Coordinate curve through u along u^i as a space curve (Frenet-Serret): unit tangent T,
+   * principal normal N, binormal B, curvature kappa = |r' x r''| / |r'|^3 and torsion
+   * tau = (r' x r'') . r''' / |r' x r''|^2 (r''' by central differences). With a surface normal Ns
+   * the curvature vector kappa N splits into a normal part kappa_n (along Ns) and a geodesic part
+   * kappa_g (in the tangent plane): kappa^2 = kappa_n^2 + kappa_g^2.
+   */
+  CV.curveFrenet = function (sys, u, i, Ns) {
+    const d1 = sys.frame(u).E[i];
+    const H = sys.hessian(u);
+    const d2 = [0, 1, 2].map(a => H[a][i][i]);
+    const h = 1e-4 * Math.max(1, Math.abs(u[i]));
+    const up = u.slice(), um = u.slice();
+    up[i] += h; um[i] -= h;
+    const Hp = sys.hessian(up), Hm = sys.hessian(um);
+    const d3 = [0, 1, 2].map(a => (Hp[a][i][i] - Hm[a][i][i]) / (2 * h));
+    const c = cross(d1, d2);
+    const L1 = Math.hypot(...d1), Lc = Math.hypot(...c);
+    const kappa = Lc / (L1 * L1 * L1);
+    const tau = Lc > 1e-12 * L1 * L1 ? dot(c, d3) / (Lc * Lc) : 0;
+    const T = d1.map(x => x / L1);
+    const B = Lc > 1e-12 * L1 * L1 ? c.map(x => x / Lc) : null;
+    const N = B ? cross(B, T) : null;
+    const out = { T, N, B, kappa, tau, ok: [kappa, tau].every(Number.isFinite) && L1 > 0 };
+    if (Ns) {
+      // curvature vector k = kappa N = (r'' - (r''.T) T) / |r'|^2
+      const pr = dot(d2, T);
+      const kv = d2.map((x, a) => (x - pr * T[a]) / (L1 * L1));
+      out.kn = dot(kv, Ns);
+      out.kg = dot(kv, cross(Ns, T));
+    }
+    return out;
+  };
+
+  /**
    * Symbolic surface geometry of u^k = const: a_αβ, b_αβ, K, H and the intrinsic K = R_1212/a
    * from a_αβ alone. Cached per system and family. onProgress(frac, label).
    */
