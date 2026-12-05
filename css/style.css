@@ -310,3 +310,29 @@ dialog form { display: flex; flex-direction: column; max-height: 92vh; }
 .field-row, .param-row, .pt-row { align-items: start; }
 .field-row .lbl, .param-row .name, .pt-row > span { padding-top: 4px; }
 .lbl-tick.axis-name { font-size: 13px; font-style: italic; font-family: "STIX Two Math", "Cambria Math", serif; color: #a3acc0; }
+
+/* ------------------------------------------------------------ vector field */
+.kind-seg { display: flex; width: 100%; margin-top: 6px; }
+.kind-seg button { flex: 1; padding: 6px 6px; font-size: 12px; white-space: nowrap; }
+.tiny-seg { display: flex; width: 100%; padding: 2px; border-radius: 9px; }
+.tiny-seg button { flex: 1; padding: 4px 6px; font-size: 11.5px; border-radius: 7px; }
+.field-def { margin-top: 8px; padding: 6px 10px; }
+.fcomp-row { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; margin-top: 6px; }
+.fcomp-row .lbl { text-align: right; color: var(--text); font-size: 13px; }
+.fcomp-row input { font-family: var(--mono); font-size: 12.5px; }
+.fcomp-row input.bad { border-color: rgba(248,113,113,.8); background: rgba(248,113,113,.08); }
+#field-status { margin: 6px 0 8px; font-size: 12px; min-height: 0; }
+#field-status:empty { display: none; }
+#field-preset { font-weight: 500; font-size: 12.5px; padding: 7px 34px 7px 10px; }
+.hint code { font-family: var(--mono); background: #0b0f16; padding: 0 4px; border-radius: 4px; font-size: 11.5px; }
+.hud.tr2 { top: 56px; right: 14px; width: 210px; font-size: 12px; color: #c3c9d8; }
+#field-legend .lg { margin: 2px 0 8px; }
+#field-legend .lg:last-child { margin-bottom: 0; }
+#field-legend .lg-t { font-size: 12px; margin-bottom: 4px; color: var(--text); }
+#field-legend .bar { height: 9px; border-radius: 5px; border: 1px solid rgba(255,255,255,.08); }
+#field-legend .ticks { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+.prog-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tblock .use-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.tblock .chip-ok { color: #7ee2b8; border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.07); }
+.tblock .chip-warn { color: #fcd34d; border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.07); }
+.tblock .sym-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

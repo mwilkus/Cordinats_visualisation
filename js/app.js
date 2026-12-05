@@ -29,6 +29,12 @@
     showCurves: true, showGrid: true, showAxes: true, wire: true, opacity: 0.34, viewR: 3.5, gridOpacity: 0.35,
     vis: [[0, 1], [0, 1], [0, 1]],
     V: { on: false, cart: [1, 0.5, 0.6], con: true, co: false, phys: false },
+    // vector field: definition (per system, persisted) + display options (global)
+    F: {
+      on: false, kind: 'con', exprs: [], field: null, error: null,
+      arrows: true, streams: false, color: true, sample: 'surf', lenMode: 'sqrt',
+      density: 18, density2: 18, density3: 11, scale: 1, heat: 'none'
+    },
     mode: 'alg', tab: 'metric'
   };
 
@@ -110,6 +116,8 @@
     buildSurfRows();
     buildPointRows();
     buildVecInputs();
+    loadFieldDef();
+    buildFieldCard();
     syncDisplayControls();
     buildLegend();
     $('hud-hint').innerHTML = is3
@@ -125,6 +133,11 @@
     const id = state.sysId;
     sys.params.forEach((p, k) => sys.setParam(k, Number(sys.def.params[k].value)));
     perSystem.delete(id);
+    const fdefs = fieldStore();
+    delete fdefs[id];
+    saveFieldStore(fdefs);
+    state.F.on = false; // the vector field is off by default
+    $('t-field').checked = false;
     state.sys = null; // do not store the current state again
     selectSystem(id);
     toast('“' + sys.name + '” reset to defaults');
@@ -467,6 +480,144 @@
   }
   function syncVecInputs() { fields.vec.forEach((nf, k) => nf.set(state.V.cart[k])); }
 
+  /* ========================================================= vector field */
+  const FIELD_KEY = 'coordlab.fields.v1';
+  function fieldStore() {
+    try { const o = JSON.parse(CV.store.get(FIELD_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+  }
+  function saveFieldStore(o) { CV.store.set(FIELD_KEY, JSON.stringify(o)); }
+
+  function loadFieldDef() {
+    const sys = state.sys, F = state.F;
+    const d = fieldStore()[sys.id];
+    const def = d && ['con', 'cov', 'phys'].includes(d.kind) && Array.isArray(d.exprs) && d.exprs.length === sys.n ? d : CV.defaultField(sys);
+    F.kind = def.kind;
+    F.exprs = def.exprs.map(String);
+    F.density = sys.n === 3 ? F.density3 : F.density2;
+    compileField(false);
+  }
+  function saveFieldDef() {
+    const o = fieldStore();
+    o[state.sysId] = { kind: state.F.kind, exprs: state.F.exprs.slice() };
+    saveFieldStore(o);
+  }
+
+  /** (Re)build the VectorField from the current definition; errors are shown under the inputs. */
+  function compileField(redraw) {
+    const F = state.F;
+    if (F.field && F.field.symRunning()) F.field.cancelSymbolic();
+    try {
+      F.field = new CV.VectorField(state.sys, F.kind, F.exprs);
+      F.error = null;
+    } catch (e) {
+      F.field = null;
+      F.error = e.message || String(e);
+    }
+    const st = $('field-status');
+    if (st) st.innerHTML = F.error ? '<span class="err">' + escapeHtml(F.error) + '</span>' : '';
+    if (redraw !== false) invalidate({ field: true, panel: true });
+  }
+  const escapeHtml = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+  function fieldDefTex(kind) {
+    return kind === 'con' ? '\\mathbf V = V^{i}\\,\\mathbf E_{i}' : kind === 'cov' ? '\\mathbf V = V_{i}\\,\\mathbf E^{i}'
+      : '\\mathbf V = V_{(i)}\\,\\hat{\\mathbf e}_{(i)},\\ \\ V_{(i)} = \\sqrt{g_{ii}}\\,V^{i}';
+  }
+
+  let fieldInputTimer = null;
+  function buildFieldCard() {
+    const sys = state.sys, F = state.F;
+    $('seg-fkind').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.kind === F.kind));
+    tex(fieldDefTex(F.kind), $('field-def'));
+    const box = $('field-inputs');
+    box.innerHTML = '';
+    sys.cnames.forEach((c, i) => {
+      const row = el('div', { class: 'fcomp-row' });
+      const lbl = el('span', { class: 'lbl' });
+      tex(CV.fieldCompTex(F.kind, c) + ' =', lbl);
+      const inp = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off' });
+      inp.value = F.exprs[i] || '';
+      inp.title = inp.value;
+      inp.addEventListener('input', () => {
+        F.exprs[i] = inp.value;
+        inp.title = inp.value;
+        clearTimeout(fieldInputTimer);
+        fieldInputTimer = setTimeout(() => { compileField(); markBadInputs(); if (F.field) saveFieldDef(); }, 280);
+      });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(fieldInputTimer); compileField(); markBadInputs(); if (F.field) saveFieldDef(); } });
+      row.append(lbl, inp);
+      box.appendChild(row);
+    });
+    markBadInputs();
+    // presets
+    const sel = $('field-preset');
+    sel.innerHTML = '<option value="">Examples…</option>';
+    const presets = CV.fieldPresets(sys);
+    sel._presets = presets;
+    const groups = {};
+    presets.forEach((p, k) => {
+      if (!groups[p.group]) { groups[p.group] = el('optgroup', { label: p.group }); sel.appendChild(groups[p.group]); }
+      const o = el('option', { value: String(k) });
+      o.textContent = p.label;
+      groups[p.group].appendChild(o);
+    });
+    sel.value = '';
+    const is3 = sys.n === 3;
+    $('w-fsample').classList.toggle('hidden', !is3);
+    $('w-fheat').classList.toggle('hidden', is3);
+    if (fields.fdensity) fields.fdensity.set(F.density);
+    $('field-hint').textContent = is3
+      ? 'Arrows sit on the active coordinate surfaces (tail on the surface) and/or on a lattice filling the visible box. The Field tab on the right lists the components, ∇V, div, curl and more at P.'
+      : 'Arrows on a Cartesian grid over the view, streamlines evenly spaced. The Field tab on the right lists the components, ∇V, div, rot and more at P.';
+    $('field-body').classList.toggle('off', !F.on);
+  }
+
+  function markBadInputs() {
+    const F = state.F;
+    const rows = $('field-inputs').querySelectorAll('input');
+    rows.forEach((inp, i) => {
+      const lbl = CV.fieldCompLabel(F.kind, state.sys.cnames[i]);
+      inp.classList.toggle('bad', !!F.error && (F.error.startsWith(lbl + ':') || F.error.startsWith(lbl + ' is empty')));
+    });
+  }
+
+  /** Replace the definition (from a preset or from the panel's "define by" buttons). */
+  function setFieldDef(kind, exprs, enable) {
+    const F = state.F;
+    F.kind = kind;
+    F.exprs = exprs.map(String);
+    if (enable && !F.on) { F.on = true; $('t-field').checked = true; }
+    compileField();
+    if (F.field) saveFieldDef();
+    buildFieldCard();
+  }
+
+  function renderFieldLegend(info) {
+    const L = $('field-legend');
+    const F = state.F;
+    const parts = [];
+    const p3 = v => plain(v, 3);
+    if (info && F.color && ((info.arrows && info.arrows.max) || (info.streams && info.streams.max))) {
+      const mx = (info.arrows && info.arrows.max) || info.streams.max;
+      parts.push('<div class="lg"><div class="lg-t">' + texStr('|\\mathbf V|') + ' arrows' + (F.streams ? ' / lines' : '') + '</div>' +
+        '<div class="bar" style="background:' + CV.fieldColors.seqCSS() + '"></div><div class="ticks"><span>0</span><span>' + p3(mx / 2) + '</span><span>≥ ' + p3(mx) + '</span></div></div>');
+    }
+    if (info && info.heat) {
+      const h = info.heat;
+      const name = h.type === 'mag' ? '|\\mathbf V|' : h.type === 'div' ? '\\nabla\\!\\cdot\\mathbf V' : '\\operatorname{rot}\\mathbf V';
+      if (!(h.hi > 0)) {
+        parts.push('<div class="lg"><div class="lg-t">' + texStr(name) + ' background</div><div class="ticks"><span>= 0 in the whole view</span></div></div>');
+      } else {
+        const bar = h.type === 'mag' ? CV.fieldColors.seqCSS() : CV.fieldColors.divCSS();
+        parts.push('<div class="lg"><div class="lg-t">' + texStr(name) + ' background</div><div class="bar" style="background:' + bar + '"></div>' +
+          '<div class="ticks"><span>' + (h.type === 'mag' ? '0' : '≤ ' + p3(h.lo)) + '</span><span>' + (h.type === 'mag' ? p3(h.hi / 2) : '0') + '</span><span>≥ ' + p3(h.hi) + '</span></div></div>');
+      }
+    }
+    if (info && info.fallback) parts.push('<div class="lg"><div class="ticks"><span>No active coordinate surface – arrows on the 3D lattice</span></div></div>');
+    L.innerHTML = parts.join('');
+    L.classList.toggle('hidden', !parts.length);
+  }
+
   /* ============================================================== display */
   function syncDisplayControls() {
     const is3 = state.sys.n === 3;
@@ -501,10 +652,11 @@
   let pending = null;
   function invalidate(what) {
     if (!pending) {
-      pending = { surf: new Set(), frame: false, panel: false, ui: false };
+      pending = { surf: new Set(), frame: false, panel: false, ui: false, field: false };
       requestAnimationFrame(flush);
     }
     (what.surf || []).forEach(i => pending.surf.add(i));
+    pending.field = pending.field || !!what.field;
     pending.frame = pending.frame || !!what.frame;
     pending.panel = pending.panel || !!what.panel;
     pending.ui = pending.ui || !!what.ui;
@@ -524,22 +676,31 @@
       clearTimeout(fineTimer);
       fineTimer = setTimeout(() => {
         state.fast = false;
-        if (state.sys.n === 3) { for (let i = 0; i < 3; i++) view3d.updateSurface(state, i); view3d.updateFrame(state); }
+        if (state.sys.n === 3) { for (let i = 0; i < 3; i++) view3d.updateSurface(state, i); view3d.updateFrame(state); view3d.updateField(state); }
       }, 260);
     }
     if (state.sys.n === 3) {
       p.surf.forEach(i => view3d.updateSurface(state, i));
       if (p.frame) view3d.updateFrame(state);
+      if (p.field || p.surf.size) view3d.updateField(state);
     } else view2d.request();
     if (p.ui) { syncSurfRows(); syncPointRows(); }
     if (p.frame) updateHudPoint();
-    if (p.panel && (state.mode === 'num' || state.tab === 'vectors')) {
+    // exact (algebraic) field forms do not depend on P: only the ⟨long⟩ entries (values at P) do,
+    // and those are refreshed once after the motion stops instead of re-typesetting on every move
+    // (also when the field is off: the tab shows only a static message then)
+    const fieldExact = state.tab === 'field' && (state.mode === 'alg' || !state.F.on || !state.F.field);
+    if (p.field && state.tab === 'field') { clearTimeout(panelTimer); lastPanel = now; renderPanel(); } else
+    if (p.panel && fieldExact) {
+      if (fieldPaintUsesP) { clearTimeout(panelTimer); panelTimer = setTimeout(() => { lastPanel = performance.now(); renderPanel(); }, 300); }
+    } else
+    if (p.panel && (state.mode === 'num' || state.tab === 'vectors' || state.tab === 'field')) {
       clearTimeout(panelTimer);
       if (now - lastPanel > 120) { lastPanel = now; renderPanel(); } else panelTimer = setTimeout(() => { lastPanel = performance.now(); renderPanel(); }, 130);
     }
   }
   function refreshAll() {
-    if (state.sys.n === 3) view3d.updateAll(state); else view2d.request();
+    if (state.sys.n === 3) { view3d.updateAll(state); view3d.updateField(state); } else view2d.request();
     syncSurfRows(); syncPointRows(); updateHudPoint();
     renderPanel();
   }
@@ -554,14 +715,192 @@
     '<section class="tblock' + (cls ? ' ' + cls : '') + '"><h3>' + title + '</h3>' + (cap ? '<p class="cap">' + cap + '</p>' : '') +
     '<div class="math">' + mathHtml + '</div></section>';
 
-  function showProgress(on, frac) {
+  function showProgress(on, frac, label, cancellable) {
     $('sym-progress').classList.toggle('hidden', !on);
-    if (on) $('sym-progress').querySelector('i').style.width = Math.round((frac || 0) * 100) + '%';
+    if (on) {
+      $('sym-progress').querySelector('i').style.width = Math.round((frac || 0) * 100) + '%';
+      $('sym-progress-label').textContent = label || 'Computing symbolic form…';
+      $('btn-sym-cancel').classList.toggle('hidden', !cancellable);
+    }
+  }
+
+  /* ------------------------------------------------------------ Field tab */
+  let lastFieldSym = null; // {sig, sym} for the "define by" buttons
+  let fieldPaintUsesP = true; // does the painted Field tab show values at P?
+
+  async function renderFieldPanel(token) {
+    const sys = state.sys, F = state.F, field = F.field;
+    const body = $('tensor-body');
+    body.dataset.sys = sys.id;
+    if (!F.on) {
+      showProgress(false);
+      fieldPaintUsesP = false;
+      body.innerHTML = block('Vector field is off', 'Turn on “Show vector field” in the “Vector field” card on the left.', '');
+      return;
+    }
+    if (!field) {
+      showProgress(false);
+      fieldPaintUsesP = false;
+      body.innerHTML = F.error
+        ? block('Field definition has an error', 'Fix the components in the “Vector field” card on the left.', '<code>' + escapeHtml(F.error) + '</code>', 'err')
+        : block('No vector field', 'Define a field in the “Vector field” card on the left.', '');
+      return;
+    }
+    const alg = state.mode === 'alg';
+    let sym = null;
+    if (alg && (field.symDone() || field.symRunning())) {
+      const prog = (fr, label) => { if (token === panelToken) showProgress(true, fr, 'Symbolic field: ' + (label || '…'), true); };
+      if (!field.symDone()) {
+        showProgress(true, 0, 'Symbolic field: preparing metric and Christoffel symbols…', true);
+        paintField(null, 'running'); // numeric values while the exact forms are derived
+      }
+      try {
+        sym = await field.symbolic(prog);
+      } catch (e) {
+        if (token !== panelToken) return;
+        showProgress(false);
+        if (!e.cancelled) {
+          console.error(e);
+          body.innerHTML = block('Symbolic computation failed', 'Switch to Numeric mode to see the values at P.', '<code>' + escapeHtml(e.message || e) + '</code>', 'err');
+          return;
+        }
+        sym = null; // cancelled: numeric view
+      }
+      if (token !== panelToken) return;
+    }
+    showProgress(false);
+    paintField(sym, alg && !sym ? 'idle' : null);
+  }
+
+  /** Field tab content: symbolic forms when `sym` is given, values at P otherwise. cta: 'idle' | 'running' | null. */
+  function paintField(sym, cta) {
+    const sys = state.sys, F = state.F, field = F.field;
+    const body = $('tensor-body');
+    const n = sys.n;
+    const alg = state.mode === 'alg';
+    if (sym) lastFieldSym = { sig: field.sig, sym, field };
+
+    const f = sys.frame(state.point);
+    const N = field.full(state.point, f);
+    const ct = sys.cnames.map(CV.symTex);
+    const order = '(' + ct.join(',\\,') + ')';
+    const vecT = arr => '\\left(' + arr.join(',\\;') + '\\right)';
+    const num = v => fmt(Math.abs(v) < 1e-12 ? 0 : v);
+    // symbolic entry, or its value at P when it is too long to be readable
+    const S = (node, val) => {
+      if (CV.isZeroNode(node)) return '0';
+      if (node.toString().length > CV.FIELD_TEX_MAX) { fieldPaintUsesP = true; return '\\left.\\langle\\text{long}\\rangle\\right|_{P}\\!=' + (N.ok && Number.isFinite(val) ? num(val) : '?'); }
+      return symTeX(node);
+    };
+    const useSym = !!sym;
+    fieldPaintUsesP = !useSym;
+    const V = (symArr, numArr) => vecT(useSym ? symArr.map((nd, i) => S(nd, numArr ? numArr[i] : NaN)) : numArr.map(num));
+    const M = (symM, numM) => matTeX(useSym ? symM.map((r, i) => r.map((nd, j) => S(nd, numM ? numM[i][j] : NaN))) : numM.map(r => r.map(num)));
+    const one = (nd, v) => (useSym ? S(nd, v) : num(v));
+    const ptCap = useSym ? 'Exact expressions; entries marked ⟨long⟩ are given by their value at P.' : 'Values at P = (' + state.point.map(v => plain(v, 4)).join(', ') + ').';
+    let html = '';
+
+    // Algebraic mode shows exact forms only: until they are computed, just the button / progress
+    if (cta === 'running' || cta === 'idle') {
+      fieldPaintUsesP = false;
+      body.innerHTML = cta === 'running'
+        ? block('Computing the symbolic form…', 'Progress and “Cancel” are at the bottom of this panel. Switch to Numeric for the values at P.', '')
+        : block('Symbolic form not computed', 'The exact expressions of the components, ∇V, div, curl … are derived on request – it can take a while for complicated systems and can be cancelled. Switch to Numeric for the values at P.',
+          '<div class="sym-cta"><button type="button" class="btn sm primary" data-act="field-sym">Compute symbolic form</button></div>');
+      return;
+    }
+    if (!N.ok && !useSym) {
+      body.innerHTML = html + block('Field not defined at P', 'The field or the coordinate system is singular at P (or a component is not finite). Move P to see the values.', '');
+      fitMath(body);
+      return;
+    }
+
+    // definition
+    const given = useSym ? sym.given : null;
+    let def = '';
+    for (let i = 0; i < n; i++) def += texStr(CV.fieldCompTex(F.kind, sys.cnames[i]) + ' = ' + (useSym ? S(given[i], N.ok ? N.given[i] : NaN) : num(N.given[i])), true);
+    html += block('Definition', texStr(fieldDefTex(F.kind)) + ' — ' + CV.fieldKindLabel(F.kind) + ' components, ' +
+      (F.kind === 'con' ? 'along the covariant (tangent) basis.' : F.kind === 'cov' ? 'along the contravariant (gradient) basis.' : 'along the unit tangent vectors.') +
+      (field.usesCart ? ' Cartesian x, y, z were replaced by the map.' : '') + ' ' + ptCap, def);
+
+    // components in every form
+    const kinds = [['con', 'V^{i} = g^{ij}V_j', 'up'], ['cov', 'V_{i} = g_{ij}V^j', 'dn'], ['phys', 'V_{(i)} = \\sqrt{g_{ii}}\\,V^{i}', 'phys']];
+    let comps = '';
+    kinds.forEach(([k, lhs, key]) => { comps += texStr(lhs + ' = ' + V(useSym ? sym[key] : null, N[key]), true); });
+    comps += texStr('\\mathbf V = ' + V(useSym ? sym.cart : null, N.cart) + '\\ \\text{(Cartesian)}', true);
+    let use = '';
+    if (useSym) {
+      const longAny = arr => arr.some(nd => nd.toString().length > CV.FIELD_TEX_MAX);
+      const btns = kinds.filter(([k]) => k !== F.kind && !longAny(sym[k === 'con' ? 'up' : k === 'cov' ? 'dn' : 'phys']))
+        .map(([k]) => '<button type="button" class="btn sm ghost" data-use="' + k + '">Define by ' + (k === 'con' ? 'V^i' : k === 'cov' ? 'V_i' : 'V_(i)') + '</button>');
+      if (btns.length) use = '<div class="use-row">' + btns.join('') + '</div>';
+    }
+    html += block('Components', 'The same vector in all bases: contravariant V<sup>i</sup> (V = V<sup>i</sup>E<sub>i</sub>), covariant V<sub>i</sub> (V = V<sub>i</sub>E<sup>i</sup>), physical V<sub>(i)</sub> along unit vectors, and Cartesian. Ordered ' + texStr(order) + '.', comps + use);
+
+    // magnitude
+    html += block('Magnitude', '|V|² = g<sub>ij</sub>V<sup>i</sup>V<sup>j</sup> = V<sup>i</sup>V<sub>i</sub>.',
+      texStr('|\\mathbf V|^2 = ' + one(useSym ? sym.mag2 : null, N.mag2), true) + texStr('|\\mathbf V| = ' + one(useSym ? sym.mag : null, N.mag), true));
+
+    // covariant derivative
+    const lower = F.kind === 'cov';
+    const base = lower ? 'V_{i}' : 'V^{i}';
+    const lhsP = '\\partial_j ' + base, lhsG = lower ? '-\\Gamma^{k}_{ij}V_k' : '\\Gamma^{i}_{jk}V^k', lhsD = '\\nabla_j ' + base;
+    let cd = texStr(lhsP + ' = ' + M(useSym ? sym.pB : null, N.pB), true);
+    cd += texStr(lhsG + ' = ' + M(useSym ? sym.GT : null, N.GT), true);
+    cd += texStr(lhsD + ' = ' + M(useSym ? sym.D : null, lower ? N.Ddn : N.Dup), true);
+    html += block('Covariant derivative',
+      (lower ? '∇<sub>j</sub>V<sub>i</sub> = ∂<sub>j</sub>V<sub>i</sub> − Γ<sup>k</sup><sub>ij</sub>V<sub>k</sub>' : '∇<sub>j</sub>V<sup>i</sup> = ∂<sub>j</sub>V<sup>i</sup> + Γ<sup>i</sup><sub>jk</sub>V<sup>k</sup>') +
+      (F.kind === 'phys' ? ' (with V<sup>i</sup> = V<sub>(i)</sub>/√g<sub>ii</sub>)' : '') +
+      ': the partial derivatives plus the change of the basis vectors. Row i = component, column j = derivative direction, ordered ' + texStr(order) + '. ∂V/∂u<sup>j</sup> = (∇<sub>j</sub>V<sup>i</sup>) E<sub>i</sub>.', cd);
+    const other = lower ? '\\nabla_j V^{i} = g^{ik}\\nabla_j V_k' : '\\nabla_j V_{i} = g_{ik}\\nabla_j V^k';
+    let chk = '';
+    if (!alg) {
+      const e = field.check(state.point);
+      if (e !== null) chk = '<div class="chips"><span class="badge ' + (e < 1e-5 ? 'chip-ok' : 'chip-warn') + '">check: finite differences of the Cartesian V agree with ∇<sub>j</sub>V<sup>i</sup>E<sub>i</sub> to ' + plain(e, 2) + ' (relative)</span></div>';
+    }
+    html += block('Covariant derivative – other index position', 'Raising/lowering commutes with ∇ (metric compatibility, ∇g = 0).',
+      texStr(other + ' = ' + M(useSym ? sym.D2 : null, lower ? N.Dup : N.Ddn), true) + chk);
+
+    // divergence
+    html += block('Divergence', 'Trace of ∇V – the local rate of volume (area) expansion of the flow. Equivalent coordinate form with √g = |det J|.',
+      texStr('\\nabla\\!\\cdot\\mathbf V = \\nabla_i V^i = \\frac{1}{\\sqrt g}\\,\\partial_i\\!\\left(\\sqrt g\\,V^i\\right) = ' + one(useSym ? sym.div : null, N.div), true));
+
+    // curl
+    if (n === 3) {
+      let cu = texStr('(\\nabla\\times\\mathbf V)^{i} = \\varepsilon^{ijk}\\,\\partial_j V_k = ' + V(useSym ? sym.curl : null, N.curl), true);
+      cu += texStr('(\\nabla\\times\\mathbf V)_{(i)} = ' + V(useSym ? sym.curlPhys : null, N.curlPhys) + '\\ \\text{(physical)}', true);
+      if (!useSym && N.curlCart) cu += texStr('\\nabla\\times\\mathbf V = ' + vecT(N.curlCart.map(num)) + '\\ \\text{(Cartesian)}', true);
+      html += block('Curl', 'Contravariant components with ε<sup>ijk</sup> = [ijk]/det J (Levi-Civita tensor; det J &lt; 0 for left-handed coordinates). The Christoffel terms cancel, so only ∂<sub>j</sub>V<sub>k</sub> of the covariant components enters.', cu);
+    } else {
+      html += block('Curl (scalar rotation)', 'rot V = ε<sup>ij</sup>∂<sub>i</sub>V<sub>j</sub> with ε<sup>12</sup> = 1/det J – twice the local angular velocity of the flow.',
+        texStr('\\operatorname{rot}\\mathbf V = \\frac{1}{\\det J}\\left(\\partial_{' + ct[0] + '}V_{' + ct[1] + '} - \\partial_{' + ct[1] + '}V_{' + ct[0] + '}\\right) = ' + one(useSym ? sym.curl : null, N.curl), true));
+    }
+
+    // strain / Killing
+    const killing = useSym ? sym.killing : N.killing;
+    let st = texStr('S_{ij} = \\tfrac12\\left(\\nabla_i V_j + \\nabla_j V_i\\right) = ' + M(useSym ? sym.S : null, N.S), true);
+    if (!useSym) st += texStr('\\Omega_{ij} = \\tfrac12\\left(\\nabla_i V_j - \\nabla_j V_i\\right) = ' + M(null, N.Om), true);
+    st += '<div class="chips"><span class="badge ' + (killing ? 'chip-ok' : '') + '">' +
+      (killing ? (useSym ? 'S<sub>ij</sub> ≡ 0: V is a Killing field – its flow is an isometry (rigid motion)' : 'S<sub>ij</sub> = 0 at P (Killing equation holds here)')
+        : 'S<sub>ij</sub> ≠ 0' + (useSym ? '' : ' at P') + ': the flow deforms distances') + '</span></div>';
+    html += block('Deformation and rotation', 'Symmetric part of ∇<sub>i</sub>V<sub>j</sub> – strain rate (½ Lie derivative of the metric); its trace is div V. Antisymmetric part Ω<sub>ij</sub> = ½(∂<sub>i</sub>V<sub>j</sub> − ∂<sub>j</sub>V<sub>i</sub>) – local rotation (curl).', st);
+
+    // directional derivative
+    let ac = texStr('\\left[(\\mathbf V\\cdot\\nabla)\\mathbf V\\right]^{i} = V^{j}\\nabla_j V^{i} = ' + V(useSym ? sym.accel : null, N.accel), true);
+    if (!useSym) {
+      const aC = [...Array(n)].map((_, a) => f.E.reduce((s, E, i) => s + E[a] * N.accel[i], 0));
+      ac += texStr('= ' + vecT(aC.map(num)) + '\\ \\text{(Cartesian)}', true);
+    }
+    html += block('Derivative along the field', '(V·∇)V – rate of change of V along its own streamlines (the acceleration of a steady flow with velocity V).', ac);
+
+    body.innerHTML = html;
+    fitMath(body);
   }
 
   async function renderPanel() {
     const token = ++panelToken;
     const sys = state.sys;
+    if (state.tab === 'field') return renderFieldPanel(token);
     const body = $('tensor-body');
     const n = sys.n;
     const f = sys.frame(state.point);
@@ -892,7 +1231,78 @@
       }
     });
 
+    // vector field
+    const F = state.F;
+    bindToggle('t-field', v => {
+      F.on = v;
+      $('field-body').classList.toggle('off', !v);
+      invalidate({ field: true, panel: true });
+    });
+    bindToggle('t-farrows', v => { F.arrows = v; invalidate({ field: true }); });
+    bindToggle('t-fstreams', v => { F.streams = v; invalidate({ field: true }); });
+    bindToggle('t-fcolor', v => { F.color = v; invalidate({ field: true }); });
+    const bindSeg = (id, attr, fn) => $(id).addEventListener('click', e => {
+      const b = e.target.closest('button[data-' + attr + ']');
+      if (!b) return;
+      $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      fn(b.dataset[attr]);
+    });
+    bindSeg('seg-fkind', 'kind', k => { if (k === F.kind) return; setFieldDef(k, F.exprs); });
+    bindSeg('seg-fsample', 'v', v => { F.sample = v; invalidate({ field: true }); });
+    bindSeg('seg-flen', 'v', v => { F.lenMode = v; invalidate({ field: true }); });
+    $('field-heat').addEventListener('change', e => { F.heat = e.target.value; invalidate({ field: true }); });
+    $('field-preset').addEventListener('change', e => {
+      const sel = e.target, p = sel._presets && sel._presets[+sel.value];
+      sel.value = '';
+      if (!p) return;
+      let exprs;
+      try { exprs = p.build ? p.build() : p.exprs; } catch (err) { toast('Could not build this example: ' + err.message); return; }
+      setFieldDef(p.kind, exprs, true);
+    });
+    fields.fdensity = new CV.NumField({
+      value: F.density, min: 4, max: 40, digits: 3, hardMin: 1.5, hardMax: 120,
+      validate: v => Math.round(v * 2) / 2,
+      onChange: v => { F.density = v; if (state.sys.n === 3) F.density3 = v; else F.density2 = v; invalidate({ field: true }); }
+    });
+    $('f-fdensity').appendChild(fields.fdensity.el);
+    fields.fscale = new CV.NumField({
+      value: F.scale, min: 0.2, max: 3, log: true, settings: true, hardMin: 0,
+      onChange: v => { F.scale = v; invalidate({ field: true }); }
+    });
+    $('f-fscale').appendChild(fields.fscale.el);
+    // panel actions: start / cancel the symbolic field computation, "define by" buttons
+    $('tensor-body').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.act === 'field-sym' && F.field) {
+        F.field.symbolic(); // starts the job; the panel shows its progress
+        renderPanel();
+      } else if (b.dataset.use && lastFieldSym && F.field && lastFieldSym.sig === F.field.sig) {
+        const key = b.dataset.use === 'con' ? 'up' : b.dataset.use === 'cov' ? 'dn' : 'phys';
+        const exprs = lastFieldSym.sym[key].map(nd => (CV.isZeroNode(nd) ? '0' : CV.nodeStr(nd)));
+        const sysF = F.field;
+        setFieldDef(b.dataset.use, exprs);
+        // the new definition describes the same vector: start its symbolic form right away
+        if (F.field && F.field !== sysF) { F.field.symbolic(); renderPanel(); }
+        toast('Field now defined by its ' + CV.fieldKindLabel(b.dataset.use) + ' components');
+      }
+    });
+    $('btn-sym-cancel').addEventListener('click', () => {
+      if (F.field && F.field.symRunning()) { F.field.cancelSymbolic(); toast('Symbolic computation cancelled'); renderPanel(); }
+    });
+
     document.querySelectorAll('.k[data-tex]').forEach(e => tex(e.dataset.tex, e));
+  }
+
+  /** Firefox/Chrome restore checkbox, select and slider values on reload, while `state` starts from
+      its defaults - put every control back to its HTML default so the UI matches the state. */
+  function resetFormControls() {
+    document.querySelectorAll('input[type=checkbox]').forEach(c => { c.checked = c.defaultChecked; });
+    document.querySelectorAll('input[type=range]').forEach(r => { r.value = r.defaultValue; });
+    document.querySelectorAll('select').forEach(sel => {
+      const k = [...sel.options].findIndex(o => o.defaultSelected);
+      sel.selectedIndex = k >= 0 ? k : 0;
+    });
   }
 
   /* ================================================================= init */
@@ -900,13 +1310,15 @@
     const cb = {
       getState: () => state, onDragPoint, onDragVector,
       onZoom, onPan: () => scheduleVis(), onViewChanged: () => scheduleVis(0),
-      onDragEnd: afterPointMove
+      onDragEnd: afterPointMove,
+      onFieldInfo: renderFieldLegend
     };
     view3d = new CV.View3D($('view3d'), $('labels'), cb);
     view2d = new CV.View2D($('view2d'), cb);
     editor = new CV.Editor();
     loadDefs();
     buildSelect();
+    resetFormControls();
     bindControls();
     const last = CV.store.get('coordlab.last');
     selectSystem(last && defs.has(last) ? last : 'cylindrical');

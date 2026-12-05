@@ -2,6 +2,10 @@
 
 Interactive browser app for visualising curvilinear coordinate systems: covariant and contravariant bases, metric tensor, and Christoffel symbols, in 2D and 3D views.
 
+## Vector fields
+
+The *Vector field* card defines a field by its contravariant (`V^i`), covariant (`V_i`) or physical (`V_(i)`) components as functions of the coordinates and parameters (Cartesian `x, y, z` may be used as well). It is drawn as arrows (2D: Cartesian grid; 3D: on the active coordinate surfaces and/or a lattice), optional evenly spaced streamlines, and in 2D an optional background map of |V|, div V or rot V. The *Field* tab lists, at P or symbolically (computed on request, cancellable): all component forms, |V|, the covariant derivative ∂V + ΓV = ∇V in both index positions, divergence, curl, the strain tensor ∇₍ᵢVⱼ₎ (Killing test) and (V·∇)V.
+
 ## Running
 
 No build step. Serve the folder with any static server and open it in a browser:

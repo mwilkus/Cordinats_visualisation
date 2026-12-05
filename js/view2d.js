@@ -135,7 +135,17 @@
       }
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      // vector field layers: scalar map under the grids, streamlines and arrows above them
+      const F = st.F;
+      const fieldOn = !!(F && F.on && F.field);
+      const viewSig = this.k + ',' + this.cx + ',' + this.cy;
+      if (viewSig !== this._lastView) { this._lastView = viewSig; this._viewT = performance.now(); }
+      const info = {};
+      if (fieldOn && F.heat !== 'none') info.heat = this._fieldLayer('heat', st, true, ctx => this._buildHeat(ctx, st));
       c.drawImage(this._bg, 0, 0);
+      if (fieldOn && F.streams) info.streams = this._fieldLayer('stream', st, true, ctx => this._buildStreams(ctx, st));
+      if (fieldOn && F.arrows) info.arrows = this._fieldLayer('arrow', st, false, ctx => this._buildArrows(ctx, st));
+      this._reportField(fieldOn ? info : null);
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
       const f = sys.frame(st.point);
       this.lastFrame = f;
@@ -367,6 +377,221 @@
         c.restore();
       }
       this.vTip = tip;
+    }
+
+    /* ------------------------------------------------------ vector field */
+    /**
+     * Cached offscreen layer. While the view (or a heavy layer's content) keeps changing, the
+     * old image is re-blitted with the new pan/zoom transform and rebuilt once things settle.
+     * Returns the info object produced by build().
+     */
+    _fieldLayer(name, st, heavy, build) {
+      const F = st.F;
+      if (!this._layers) this._layers = {};
+      const L = this._layers[name] || (this._layers[name] = { cv: document.createElement('canvas') });
+      const content = [name, F.field.sig, this.sys.pvals.join(','), F.density, F.lenMode, F.color, F.scale, F.heat].join('|');
+      const view = this._lastView, size = this.w + 'x' + this.h + '@' + this.dpr;
+      const now = performance.now();
+      if (L.want !== content) { L.want = content; L.changeT = now; }
+      const stale = L.content !== content || L.view !== view || L.size !== size;
+      const settling = now - Math.max(this._viewT || 0, L.changeT || 0) < 150;
+      if (stale && (!heavy || !L.content || L.size !== size || !settling)) {
+        L.cv.width = this.canvas.width; L.cv.height = this.canvas.height;
+        const ctx = L.cv.getContext('2d');
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        ctx.clearRect(0, 0, this.w, this.h);
+        try { L.info = build(ctx) || null; } catch (e) { console.error(e); L.info = null; }
+        L.content = content; L.view = view; L.size = size; L.k = this.k; L.cx = this.cx; L.cy = this.cy;
+      } else if (stale) {
+        clearTimeout(L.timer);
+        L.timer = setTimeout(() => this.request(), 170);
+      }
+      const c = this.ctx, s = this.k / L.k;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.drawImage(L.cv, (this.cx - L.cx * s) * this.dpr, (this.cy - L.cy * s) * this.dpr, L.cv.width * s, L.cv.height * s);
+      return L.info;
+    }
+
+    _reportField(info) {
+      const sig = JSON.stringify(info);
+      if (sig === this._fieldInfoSig) return;
+      this._fieldInfoSig = sig;
+      if (this.cb.onFieldInfo) this.cb.onFieldInfo(info);
+    }
+
+    /** Field samples on a Cartesian grid anchored to world multiples of the spacing (cached). */
+    _fieldSamples(st) {
+      const F = st.F, sys = this.sys;
+      const sp = Math.min(this.w, this.h) / Math.max(2, F.density); // px
+      const s = sp / this.k;                                        // world
+      const [x0w, y1w] = this.toWorld(0, 0), [x1w, y0w] = this.toWorld(this.w, this.h);
+      const gx0 = Math.floor(x0w / s), gy0 = Math.floor(y0w / s);
+      const nx = Math.ceil(x1w / s) - gx0 + 1, ny = Math.ceil(y1w / s) - gy0 + 1;
+      const key = [F.field.sig, sys.pvals.join(','), s, gx0, gy0, nx, ny].join('|');
+      if (this._fs && this._fs.key === key) return this._fs;
+      const seeds = [st.point, sys.defaultPoint()];
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) {
+        seeds.push(st.vis.map(([lo, hi], i) => lo + (hi - lo) * ((i ? b : a) + 0.5) / 3));
+      }
+      const U = CV.invertLattice(sys, [nx, ny], idx => [(gx0 + idx[0]) * s, (gy0 + idx[1]) * s], seeds, 25);
+      const pts = [];
+      U.forEach((u, t) => {
+        if (!u) return;
+        const smp = st.F.field.sample(u);
+        if (!smp.ok) return;
+        pts.push({ x: [(gx0 + t % nx) * s, (gy0 + Math.floor(t / nx)) * s], u, s: smp });
+      });
+      let mref = CV.quantile(pts.map(p => p.s.mag), 0.9);
+      if (!(mref > 0)) mref = 1;
+      // keep the length/colour scale while the view is being panned/zoomed; re-fit once it settles
+      const base = [F.field.sig, sys.pvals.join(','), F.density].join('|');
+      const prev = this._fs;
+      if (prev && prev.base === base && performance.now() - (this._viewT || 0) < 150) {
+        mref = prev.mref;
+        clearTimeout(this._refitT);
+        this._refitT = setTimeout(() => {
+          this._fs = null;
+          ['arrow', 'stream'].forEach(n => { if (this._layers && this._layers[n]) this._layers[n].content = null; });
+          this.request();
+        }, 180);
+      }
+      this._fs = { key, base, pts, s, sp, mref };
+      return this._fs;
+    }
+
+    _buildArrows(c, st) {
+      const F = st.F;
+      const FS = this._fieldSamples(st);
+      const NB = 16, buckets = [...Array(NB)].map(() => []);
+      const cmax = FS.mref * 1.25;
+      FS.pts.forEach(p => {
+        const m = p.s.mag;
+        const L = CV.fieldLen(m, FS.mref, F.lenMode) * FS.sp * F.scale;
+        if (!(L >= 1.2)) return;
+        const [sx, sy] = this.toScreen(p.x[0], p.x[1]);
+        const dx = p.s.cart[0] / m, dy = -p.s.cart[1] / m;
+        const b = F.color ? Math.min(NB - 1, Math.floor((m / cmax) * NB)) : NB - 1;
+        buckets[b].push([sx - dx * L / 2, sy - dy * L / 2, sx + dx * L / 2, sy + dy * L / 2, L]);
+      });
+      c.lineWidth = 1.4; c.lineCap = 'round';
+      buckets.forEach((list, b) => {
+        if (!list.length) return;
+        const col = F.color ? CV.fieldColors.seq((b + 0.5) / NB) : CV.fieldColors.plain;
+        c.strokeStyle = col; c.fillStyle = col;
+        c.beginPath();
+        list.forEach(a => { const hl = Math.min(7, a[4] * 0.38); const ux = (a[2] - a[0]) / a[4], uy = (a[3] - a[1]) / a[4]; c.moveTo(a[0], a[1]); c.lineTo(a[2] - ux * hl * 0.7, a[3] - uy * hl * 0.7); });
+        c.stroke();
+        c.beginPath();
+        list.forEach(a => {
+          const hl = Math.min(7, a[4] * 0.38), hw = hl * 0.48;
+          const ux = (a[2] - a[0]) / a[4], uy = (a[3] - a[1]) / a[4];
+          c.moveTo(a[2], a[3]);
+          c.lineTo(a[2] - ux * hl - uy * hw, a[3] - uy * hl + ux * hw);
+          c.lineTo(a[2] - ux * hl + uy * hw, a[3] - uy * hl - ux * hw);
+          c.closePath();
+        });
+        c.fill();
+      });
+      return F.color ? { max: cmax } : { plain: true };
+    }
+
+    _buildStreams(c, st) {
+      const F = st.F;
+      const FS = this._fieldSamples(st);
+      const b = this.box();
+      const pad = 0.02 * Math.max(b.half[0], b.half[1]);
+      const inBox = x => Math.abs(x[0] - b.center[0]) < b.half[0] + pad && Math.abs(x[1] - b.center[1]) < b.half[1] + pad;
+      // seeds: from the middle of the view outwards
+      const seeds = FS.pts.slice().sort((p, q) => Math.hypot(p.x[0] - b.center[0], p.x[1] - b.center[1]) - Math.hypot(q.x[0] - b.center[0], q.x[1] - b.center[1])).map(p => p.u);
+      const dsep = FS.s * 0.95;
+      const lines = CV.evenStreamlines(F.field, seeds, { dsep, h: dsep / 5, inBox, minMag: FS.mref * 1e-5, maxPts: 60000, maxSteps: 3000 });
+      const NB = 16, cmax = FS.mref * 1.25;
+      const bucket = m => (F.color ? Math.min(NB - 1, Math.floor((m / cmax) * NB)) : NB - 1);
+      const segs = [...Array(NB)].map(() => []), heads = [...Array(NB)].map(() => []);
+      const maxJump = Math.max(this.w, this.h) * 0.3;
+      const every = dsep * 2.4;
+      lines.forEach(line => {
+        let acc = every * 0.5;
+        for (let k = 1; k < line.length; k++) {
+          const p = this.toScreen(line[k - 1].x[0], line[k - 1].x[1]), q = this.toScreen(line[k].x[0], line[k].x[1]);
+          const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (!(L < maxJump)) continue;
+          const bk = bucket((line[k - 1].mag + line[k].mag) / 2);
+          segs[bk].push(p[0], p[1], q[0], q[1]);
+          acc += Math.hypot(line[k].x[0] - line[k - 1].x[0], line[k].x[1] - line[k - 1].x[1]);
+          if (acc >= every && L > 0) { acc = 0; heads[bk].push(q[0], q[1], (q[0] - p[0]) / L, (q[1] - p[1]) / L); }
+        }
+      });
+      c.lineWidth = 1.25; c.lineCap = 'round'; c.lineJoin = 'round';
+      c.globalAlpha = 0.85;
+      for (let bk = 0; bk < NB; bk++) {
+        const col = F.color ? CV.fieldColors.seq((bk + 0.5) / NB) : CV.fieldColors.plain;
+        const S = segs[bk], H = heads[bk];
+        if (S.length) {
+          c.strokeStyle = col; c.beginPath();
+          for (let k = 0; k < S.length; k += 4) { c.moveTo(S[k], S[k + 1]); c.lineTo(S[k + 2], S[k + 3]); }
+          c.stroke();
+        }
+        if (H.length) {
+          c.fillStyle = col; c.beginPath();
+          for (let k = 0; k < H.length; k += 4) {
+            const x = H[k], y = H[k + 1], ux = H[k + 2], uy = H[k + 3], hl = 6.5, hw = 3.2;
+            c.moveTo(x + ux * hl * 0.5, y + uy * hl * 0.5);
+            c.lineTo(x - ux * hl * 0.5 - uy * hw, y - uy * hl * 0.5 + ux * hw);
+            c.lineTo(x - ux * hl * 0.5 + uy * hw, y - uy * hl * 0.5 - ux * hw);
+            c.closePath();
+          }
+          c.fill();
+        }
+      }
+      c.globalAlpha = 1;
+      return F.color ? { max: cmax, lines: lines.length } : { plain: true, lines: lines.length };
+    }
+
+    /** Scalar map (|V|, div V or rot V) on a coarse screen grid, upscaled with smoothing. */
+    _buildHeat(c, st) {
+      const F = st.F, sys = this.sys, field = F.field;
+      // ~3600 cells (≈100 ms); smooth upscaling hides the coarse grid
+      const cell = Math.max(6, Math.sqrt(this.w * this.h / 3600));
+      const gw = Math.ceil(this.w / cell), gh = Math.ceil(this.h / cell);
+      const seeds = [st.point, sys.defaultPoint()];
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) seeds.push(st.vis.map(([lo, hi], i) => lo + (hi - lo) * ((i ? b : a) + 0.5) / 3));
+      const U = CV.invertLattice(sys, [gw, gh], idx => this.toWorld((idx[0] + 0.5) * cell, (idx[1] + 0.5) * cell), seeds, 14);
+      const vals = new Float64Array(gw * gh).fill(NaN);
+      const mags = [];
+      U.forEach((u, t) => {
+        if (!u) return;
+        if (F.heat === 'mag') { const s = field.sample(u); if (s.ok) vals[t] = s.mag; return; }
+        const r = field.full(u);
+        if (r.ok) { vals[t] = F.heat === 'div' ? r.div : r.curl; mags.push(r.mag); }
+      });
+      const arr = Array.from(vals);
+      let lo, hi;
+      if (F.heat === 'mag') { lo = 0; hi = CV.quantile(arr, 0.95); } else {
+        hi = CV.quantile(arr.map(Math.abs), 0.95); lo = -hi;
+        // round-off only (e.g. div of a solenoidal field): |V| / view size sets the natural scale
+        const b = this.box();
+        const natural = CV.quantile(mags, 0.9) / Math.max(b.half[0], b.half[1]);
+        if (hi <= 1e-8 * natural) { hi = 0; lo = 0; vals.fill(NaN); }
+      }
+      if (!(hi > 0)) hi = 0;
+      const img = new ImageData(gw, gh);
+      for (let t = 0; t < gw * gh; t++) {
+        const v = vals[t];
+        if (!Number.isFinite(v)) continue;
+        let rgb, a;
+        if (F.heat === 'mag') { const q = hi > 0 ? Math.min(1, v / hi) : 0; rgb = CV.fieldColors.seqRGB(q); a = 0.1 + 0.5 * q; } else {
+          const d = CV.fieldColors.divRGBA(hi > 0 ? v / hi : 0); rgb = d; a = 0.42 * d[3];
+        }
+        img.data[t * 4] = rgb[0]; img.data[t * 4 + 1] = rgb[1]; img.data[t * 4 + 2] = rgb[2]; img.data[t * 4 + 3] = Math.round(255 * a);
+      }
+      if (!this._heatCv) this._heatCv = document.createElement('canvas');
+      const hc = this._heatCv;
+      hc.width = gw; hc.height = gh;
+      hc.getContext('2d').putImageData(img, 0, 0);
+      c.imageSmoothingEnabled = true;
+      c.drawImage(hc, 0, 0, gw * cell, gh * cell);
+      return { type: F.heat, lo, hi };
     }
 
     /* ------------------------------------------------------- interaction */

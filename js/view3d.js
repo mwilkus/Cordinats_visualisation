@@ -195,6 +195,9 @@
       this._paneSig = '';
       this.surfGroups = [null, null, null];
       this.curveGroup = new THREE.Group(); this.root.add(this.curveGroup);
+      this.fieldGroup = new THREE.Group(); this.root.add(this.fieldGroup);
+      this._fieldMat = new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x1c2428, shininess: 40, clippingPlanes: this.clipPlanes });
+      this._fArrows = null; this._fHeads = null; this._fStream = null;
       this.labels = new Labels(labelLayer);
       this.tickLabels = [];
       this.axisLabels = ['x', 'y', 'z'].map(nm => this.labels.add('\\mathsf{' + nm + '}', '#8a94aa'));
@@ -485,7 +488,158 @@
       this.vLabel = this.labels.add('\\mathbf{V}', CV.VEC_COLOR);
       this.sysLabels = [...this.covLabels, ...this.conLabels, ...this.phyLabels, this.pLabel, this.vLabel];
       this.showAxes = state.showAxes;
+      this._fcache = {};
+      this._clearStreams();
+      this.fieldGroup.visible = false;
       this.resetCamera(state.viewR);
+    }
+
+    /* ------------------------------------------------------ vector field */
+    /** InstancedMesh pair (shafts + heads) with at least `count` instances. */
+    _arrowMeshes(slot, count) {
+      let m = this[slot];
+      if (m && m.cap >= count) return m;
+      if (m) { this.fieldGroup.remove(m.shaft, m.head); m.shaft.dispose(); m.head.dispose(); }
+      let cap = 256;
+      while (cap < count) cap *= 2;
+      const shaft = new THREE.InstancedMesh(UNIT_CYL, this._fieldMat, cap);
+      const head = new THREE.InstancedMesh(UNIT_CONE, this._fieldMat, cap);
+      [shaft, head].forEach(x => {
+        x.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        x.frustumCulled = false; // instances are spread over the whole box
+        x.setColorAt(0, new THREE.Color(1, 1, 1));
+        this.fieldGroup.add(x);
+      });
+      m = this[slot] = { shaft, head, cap };
+      return m;
+    }
+
+    _clearStreams() {
+      if (this._fStream) { this.fieldGroup.remove(this._fStream); this._fStream.geometry.dispose(); this._fStream.material.dispose(); this._fStream = null; }
+      if (this._fHeads) { this._fHeads.shaft.count = 0; this._fHeads.head.count = 0; }
+      this._streamKey = null;
+    }
+
+    updateField(state) {
+      const F = state.F, sys = this.sys;
+      if (!sys || !F || !F.on || !F.field || sys.n !== 3) {
+        this.fieldGroup.visible = false;
+        this._report(null);
+        return;
+      }
+      this.fieldGroup.visible = true;
+      if (!this._fcache) this._fcache = {};
+      // stable sampling + P-independent normalisation (see CV.fieldSamples3D)
+      const { pts, d, mref, fallback } = CV.fieldSamples3D(sys, F.field, state, this.center.toArray(), this.R, F.density,
+        { sample: F.sample, cache: this._fcache });
+      const cmax = mref * 1.25;
+      const color = new THREE.Color();
+      const setCol = m => {
+        if (F.color) { const c = CV.fieldColors.seqRGB(m / cmax); color.setRGB(c[0] / 255, c[1] / 255, c[2] / 255); } else color.set(CV.fieldColors.plain);
+        return color;
+      };
+      // arrows
+      const A = this._arrowMeshes('_fArrows', F.arrows ? pts.length : 1);
+      const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), Sv = V3(), Pv = V3(), Dv = V3();
+      let cnt = 0;
+      if (F.arrows) {
+        pts.forEach(p => {
+          const m = p.s.mag;
+          const L = CV.fieldLen(m, mref, F.lenMode) * d * F.scale;
+          if (!(L > d * 0.03)) return;
+          Dv.set(p.s.cart[0] / m, p.s.cart[1] / m, p.s.cart[2] / m);
+          Q.setFromUnitVectors(YAXIS, Dv);
+          const hl = Math.min(L * 0.4, d * 0.26), rs = d * 0.026, rh = d * 0.075;
+          Pv.set(p.x[0], p.x[1], p.x[2]);
+          if (!p.tail) Pv.addScaledVector(Dv, -L / 2);
+          M4.compose(Pv, Q, Sv.set(rs, L - hl, rs));
+          A.shaft.setMatrixAt(cnt, M4);
+          Pv.addScaledVector(Dv, L - hl);
+          M4.compose(Pv, Q, Sv.set(rh, hl, rh));
+          A.head.setMatrixAt(cnt, M4);
+          setCol(m);
+          A.shaft.setColorAt(cnt, color); A.head.setColorAt(cnt, color);
+          cnt++;
+        });
+      }
+      [A.shaft, A.head].forEach(x => { x.count = cnt; x.instanceMatrix.needsUpdate = true; if (x.instanceColor) x.instanceColor.needsUpdate = true; });
+
+      // streamlines (heavy: rebuilt only when not interacting)
+      const info = F.color ? { arrows: { max: cmax } } : { arrows: { plain: true } };
+      if (fallback) info.fallback = 'lattice';
+      if (!F.streams) this._clearStreams();
+      else {
+        // seeded from the lattice of the visible box: independent of P and of the surfaces,
+        // so dragging P never leaves stale lines behind
+        const skey = [F.field.sig, sys.pvals.join(','), F.density, F.color, this.R, this.center.toArray().join(',')].join('|');
+        if (skey !== this._streamKey && !state.fast) {
+          this._clearStreams();
+          this._streamKey = skey;
+          const seeds = CV.fieldSamples3D(sys, F.field, state, this.center.toArray(), this.R, F.density, { sample: 'lattice', cache: this._fcache }).pts;
+          this._buildStreams3(state, seeds, d, mref, cmax, setCol, color);
+        }
+      }
+      if (!F.arrows && !F.streams) { this._report(null); return; }
+      this._report(info);
+    }
+
+    _buildStreams3(state, pts, d, mref, cmax, setCol, color) {
+      const F = state.F, R = this.R, C = this.center;
+      const inBox = x => Math.abs(x[0] - C.x) <= R && Math.abs(x[1] - C.y) <= R && Math.abs(x[2] - C.z) <= R;
+      const seeds = pts.slice().sort((p, q) => {
+        const dp = (p.x[0] - C.x) ** 2 + (p.x[1] - C.y) ** 2 + (p.x[2] - C.z) ** 2, dq = (q.x[0] - C.x) ** 2 + (q.x[1] - C.y) ** 2 + (q.x[2] - C.z) ** 2;
+        return dp - dq;
+      }).map(p => p.u);
+      const dsep = d * 1.15;
+      const lines = CV.evenStreamlines(F.field, seeds, { dsep, h: dsep / 6, inBox, minMag: mref * 1e-5, maxPts: 40000, maxSteps: 1500, timeBudget: 260 });
+      const pos = [], col = [], heads = [];
+      const every = dsep * 2.2;
+      lines.forEach(line => {
+        let acc = every * 0.5;
+        for (let k = 1; k < line.length; k++) {
+          const a = line[k - 1], b = line[k];
+          pos.push(a.x[0], a.x[1], a.x[2], b.x[0], b.x[1], b.x[2]);
+          setCol(a.mag); col.push(color.r, color.g, color.b);
+          setCol(b.mag); col.push(color.r, color.g, color.b);
+          acc += Math.hypot(b.x[0] - a.x[0], b.x[1] - a.x[1], b.x[2] - a.x[2]);
+          if (acc >= every) { acc = 0; heads.push(b); heads.push(a); }
+        }
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, clippingPlanes: this.clipPlanes, depthWrite: false });
+      this._fStream = new THREE.LineSegments(geo, mat);
+      this._fStream.renderOrder = 3;
+      this.fieldGroup.add(this._fStream);
+      // direction cones along the lines
+      const H = this._arrowMeshes('_fHeads', Math.max(1, heads.length / 2));
+      const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), Sv = V3(), Pv = V3(), Dv = V3();
+      let cnt = 0;
+      for (let k = 0; k < heads.length; k += 2) {
+        const b = heads[k], a = heads[k + 1];
+        Dv.set(b.x[0] - a.x[0], b.x[1] - a.x[1], b.x[2] - a.x[2]);
+        const L = Dv.length();
+        if (!(L > 0)) continue;
+        Dv.multiplyScalar(1 / L);
+        Q.setFromUnitVectors(YAXIS, Dv);
+        Pv.set(b.x[0], b.x[1], b.x[2]).addScaledVector(Dv, -d * 0.12);
+        M4.compose(Pv, Q, Sv.set(d * 0.06, d * 0.22, d * 0.06));
+        H.head.setMatrixAt(cnt, M4);
+        setCol(b.mag);
+        H.head.setColorAt(cnt, color);
+        cnt++;
+      }
+      H.head.count = cnt; H.shaft.count = 0;
+      H.head.instanceMatrix.needsUpdate = true;
+      if (H.head.instanceColor) H.head.instanceColor.needsUpdate = true;
+    }
+
+    _report(info) {
+      const sig = JSON.stringify(info);
+      if (sig === this._fieldInfoSig) return;
+      this._fieldInfoSig = sig;
+      if (this.cb.onFieldInfo) this.cb.onFieldInfo(info);
     }
 
     updateAll(state) {

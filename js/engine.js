@@ -356,8 +356,9 @@
      * Least-squares solve pos(u) ~ target starting at u0, varying only coordinates with
      * free[i] true (Levenberg-Marquardt). Returns {u, err}.
      */
-    invert(target, u0, free) {
+    invert(target, u0, free, maxIt) {
       const n = this.n;
+      maxIt = maxIt || 60;
       free = free || new Array(n).fill(true);
       const idx = [];
       for (let i = 0; i < n; i++) if (free[i]) idx.push(i);
@@ -370,7 +371,7 @@
       let err = Math.hypot.apply(null, r);
       if (!idx.length || !Number.isFinite(err)) return { u, err };
       let lam = 1e-3;
-      for (let it = 0; it < 60 && err > 1e-11; it++) {
+      for (let it = 0; it < maxIt && err > 1e-11; it++) {
         const J = this.jacobian(u);
         const m = idx.length;
         // normal equations on free coordinates

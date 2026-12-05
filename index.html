@@ -129,7 +129,64 @@
           <p class="hint" id="vec-hint">In 2D you can drag the tip of V.</p>
         </div>
       </section>
-      
+
+      <!-- Vector field -->
+      <section class="card" id="card-field">
+        <div class="card-h"><h2>Vector field</h2></div>
+        <label class="toggle">
+          <input type="checkbox" id="t-field"><span class="track"></span>
+          <span>Show vector field <span class="k" data-tex="\mathbf V(u)"></span></span>
+        </label>
+        <div id="field-body" class="dim-when-off">
+          <div class="sub-h">Defined by its components</div>
+          <div class="seg kind-seg" id="seg-fkind">
+            <button type="button" data-kind="con" title="V = V^i E_i"><span class="k" data-tex="V^i"></span> contra</button>
+            <button type="button" data-kind="cov" title="V = V_i E^i"><span class="k" data-tex="V_i"></span> co</button>
+            <button type="button" data-kind="phys" title="V = V_(i) ê_(i)"><span class="k" data-tex="V_{(i)}"></span> physical</button>
+          </div>
+          <div class="formula field-def" id="field-def"></div>
+          <div id="field-inputs"></div>
+          <p class="status" id="field-status"></p>
+          <div class="select-wrap"><select id="field-preset"></select></div>
+          <p class="hint">Functions of the coordinates and parameters (math.js syntax). Cartesian <code>x</code>, <code>y</code>, <code>z</code> may also be used – they are replaced by the map.</p>
+
+          <div class="sub-h">Display</div>
+          <div class="grid2">
+            <label class="toggle"><input type="checkbox" id="t-farrows" checked><span class="track"></span><span>Arrows</span></label>
+            <label class="toggle"><input type="checkbox" id="t-fstreams"><span class="track"></span><span>Streamlines</span></label>
+            <label class="toggle"><input type="checkbox" id="t-fcolor" checked><span class="track"></span><span>Color by |V|</span></label>
+          </div>
+          <div class="field-row" id="w-fsample">
+            <span class="lbl">Sample on</span>
+            <div class="seg tiny-seg" id="seg-fsample">
+              <button type="button" data-v="surf" class="on">Surfaces</button>
+              <button type="button" data-v="lattice">3D lattice</button>
+              <button type="button" data-v="both">Both</button>
+            </div>
+          </div>
+          <div class="field-row">
+            <span class="lbl">Arrow length</span>
+            <div class="seg tiny-seg" id="seg-flen">
+              <button type="button" data-v="prop" title="Proportional to |V| (clipped for very large values)">∝ |V|</button>
+              <button type="button" data-v="sqrt" class="on" title="Proportional to √|V| – keeps both weak and strong regions readable">√|V|</button>
+              <button type="button" data-v="unit" title="All arrows equally long – direction only">Uniform</button>
+            </div>
+          </div>
+          <div class="field-row"><span class="lbl">Density</span><div id="f-fdensity"></div></div>
+          <div class="field-row"><span class="lbl">Length scale</span><div id="f-fscale"></div></div>
+          <div class="field-row" id="w-fheat">
+            <span class="lbl">Background</span>
+            <div class="select-wrap"><select id="field-heat">
+              <option value="none">None</option>
+              <option value="mag">|V| (magnitude)</option>
+              <option value="div">div V</option>
+              <option value="curl">rot V (scalar curl)</option>
+            </select></div>
+          </div>
+          <p class="hint" id="field-hint"></p>
+        </div>
+      </section>
+
     </div>
   </aside>
 
@@ -141,6 +198,7 @@
     <div class="hud tl" id="legend"></div>
     <div class="hud bl" id="hud-point"></div>
     <div class="hud br hint-hud" id="hud-hint"></div>
+    <div class="hud tr2 glass hidden" id="field-legend"></div>
     <div class="hud tr">
       <button class="icon-btn" id="btn-toggle-left" title="Toggle left panel"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
       <button class="icon-btn" id="btn-toggle-right" title="Toggle right panel"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM15 5v14"/></svg></button>
@@ -159,10 +217,11 @@
         <button data-tab="jacobian">Jacobian · ds²</button>
         <button data-tab="christoffel">Christoffel</button>
         <button data-tab="vectors">Vectors</button>
+        <button data-tab="field">Field</button>
       </div>
     </div>
     <div class="scroll" id="tensor-body"></div>
-    <div class="progress hidden" id="sym-progress"><div class="bar"><i></i></div><span>Computing symbolic form…</span></div>
+    <div class="progress hidden" id="sym-progress"><div class="bar"><i></i></div><div class="prog-row"><span id="sym-progress-label">Computing symbolic form…</span><button type="button" class="btn sm hidden" id="btn-sym-cancel">Cancel</button></div></div>
   </aside>
 </div>
 
@@ -245,6 +304,7 @@
 <script src="js/cas.js"></script>
 <script src="js/systems.js"></script>
 <script src="js/engine.js"></script>
+<script src="js/field.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/view3d.js"></script>
 <script src="js/view2d.js"></script>
