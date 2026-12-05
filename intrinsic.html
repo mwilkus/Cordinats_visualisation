@@ -130,6 +130,41 @@
         </div>
       </section>
 
+      <!-- Curve on the surface -->
+      <section class="card" id="card-curve">
+        <div class="card-h"><h2>Curve on the surface</h2></div>
+        <label class="toggle"><input type="checkbox" id="t-curve"><span class="track"></span><span>Study a curve: T, dT/ds, κ, τ, κ<sub>(n)</sub>, κ<sub>(g)</sub></span></label>
+        <div id="curve-body" class="dim-when-off off">
+          <div class="field-row">
+            <span class="lbl">Curve</span>
+            <div class="select-wrap"><select id="cv-source">
+              <option value="custom">formula u¹(t), u²(t)</option>
+              <option value="geo">the geodesic from P</option>
+              <option value="c0">u¹-curve through P</option>
+              <option value="c1">u²-curve through P</option>
+            </select></div>
+          </div>
+          <div id="cv-custom">
+            <div class="select-wrap"><select id="cv-example"></select></div>
+            <div class="map-row"><span class="k" id="cv-lu"></span><input id="cv-u" type="text" spellcheck="false"></div>
+            <div class="map-row"><span class="k" id="cv-lv"></span><input id="cv-v" type="text" spellcheck="false"></div>
+            <div class="cv-range"><span>t from</span><input id="cv-t0" type="text" spellcheck="false"><span>to</span><input id="cv-t1" type="text" spellcheck="false"></div>
+            <p class="status" id="cv-status"></p>
+          </div>
+          <div class="field-row">
+            <span class="lbl">Marker</span>
+            <div class="cv-marker"><button type="button" class="icon-btn" id="cv-play" title="Run along the curve"><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></button><input type="range" id="cv-q" min="0" max="1000" value="250"></div>
+          </div>
+          <div class="grid2">
+            <label class="toggle"><input type="checkbox" id="t-cv-frenet" checked><span class="track"></span><span>Frenet T, N, B</span></label>
+            <label class="toggle"><input type="checkbox" id="t-cv-split" checked><span class="track"></span><span>K = κ<sub>(n)</sub>n + κ<sub>(g)</sub>u</span></label>
+            <label class="toggle"><input type="checkbox" id="t-cv-osc"><span class="track"></span><span>Osculating circle</span></label>
+            <label class="toggle"><input type="checkbox" id="t-cv-plane" checked><span class="track"></span><span>Tangent plane</span></label>
+          </div>
+          <p class="hint">§1.5: T = dr/ds, the curvature vector K = dT/ds = κN, B = T × N (Frenet–Serret). On the surface, with n its normal and u = n × T, K splits into the normal curvature κ<sub>(n)</sub> and the geodesic curvature κ<sub>(g)</sub>. Without an embedding only κ<sub>(g)</sub> exists – it depends on the metric alone. Graph and values: bottom of the view and the <b>Experiments</b> tab.</p>
+        </div>
+      </section>
+
       <!-- Holonomy -->
       <section class="card" id="card-loop">
         <div class="card-h"><h2>Parallel transport around a loop</h2></div>
@@ -158,6 +193,8 @@
     <div class="hud bl glass" id="hud-point"></div>
     <div class="hud br hint-hud" id="hud-hint"></div>
     <div class="hud tr2 glass hidden" id="bg-legend"></div>
+    <div class="hud bc glass hidden" id="curve-plot-box"><canvas id="curve-plot" width="380" height="132"></canvas><div class="cp-legend" id="curve-plot-legend"></div></div>
+    <div id="embed-labels"></div>
     <div class="hud tr">
       <button class="icon-btn" id="btn-toggle-left" title="Toggle left panel"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
       <button class="icon-btn" id="btn-toggle-right" title="Toggle right panel"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM15 5v14"/></svg></button>
@@ -262,6 +299,7 @@
 <script src="js/intrinsic/space.js"></script>
 <script src="js/intrinsic/metrics.js"></script>
 <script src="js/intrinsic/experiments.js"></script>
+<script src="js/intrinsic/curves.js"></script>
 <script src="js/intrinsic/chart.js"></script>
 <script src="js/intrinsic/embed3d.js"></script>
 <script src="js/intrinsic/editor.js"></script>

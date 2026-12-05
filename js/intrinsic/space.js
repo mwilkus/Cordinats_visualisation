@@ -138,9 +138,16 @@
         const parts = this.X.map(x => CV.toJS(x, vm));
         const jparts = [];
         for (let a = 0; a < 3; a++) for (let i = 0; i < 2; i++) jparts.push(isZ(this.dX[a][i]) ? '0' : CV.toJS(this.dX[a][i], vm));
+        // second derivatives d²r/du^α du^β (packed per axis: 11, 12, 22) for curves on the surface
+        const hparts = [];
+        for (let a = 0; a < 3; a++) for (const [i, j] of [[0, 0], [0, 1], [1, 1]]) {
+          const d = isZ(this.dX[a][i]) ? CV.ZERO : math.derivative(this.dX[a][i], this.cnames[j], { simplify: false });
+          hparts.push(isZ(d) ? '0' : CV.toJS(d, vm));
+        }
         /* eslint-disable no-new-func */
         this._pos = new Function('H', 'return function(V){' + decl + 'return [' + parts.join(',') + '];}')(CV.H);
         this._jac = new Function('H', 'return function(V){' + decl + 'return [' + jparts.join(',') + '];}')(CV.H);
+        this._hess = new Function('H', 'return function(V){' + decl + 'return [' + hparts.join(',') + '];}')(CV.H);
         /* eslint-enable no-new-func */
       } else {
         if (!def.metric) throw new Error('Give either the metric components or an embedding');
@@ -280,6 +287,16 @@
       }
       this._cfn[key] = out;
       return out;
+    }
+
+    /** Embedding: second derivatives r_αβ (Cartesian 3-vectors) at u, as [[r11, r12], [r12, r22]]. */
+    hess(u) {
+      const V = this._V;
+      for (let i = 0; i < this.n; i++) V[i] = u[i];
+      for (let k = 0; k < this.pvals.length; k++) V[this.n + k] = this.pvals[k];
+      const d = this._hess(V);
+      const v = q => [d[q], d[3 + q], d[6 + q]];
+      return [[v(0), v(1)], [v(1), v(2)]];
     }
 
     _samples(count, seed) {

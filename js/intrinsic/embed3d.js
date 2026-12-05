@@ -7,9 +7,11 @@
   const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
   class EmbedView {
-    constructor(container, cb) {
+    constructor(container, cb, labelLayer) {
       this.container = container;
       this.cb = cb;
+      this.labelLayer = labelLayer || null;
+      this.lbls = [];
       const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }));
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       r.setClearColor(0x000000, 0);
@@ -49,13 +51,40 @@
       if (on) {
         this.resize();
         if (!this._raf) this._loop();
-      } else if (this._raf) { cancelAnimationFrame(this._raf); this._raf = null; }
+      } else {
+        if (this._raf) { cancelAnimationFrame(this._raf); this._raf = null; }
+        this.lbls.forEach(l => { l.el.style.display = 'none'; });
+      }
     }
 
     _loop() {
       this._raf = requestAnimationFrame(() => this._loop());
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
+      this._placeLabels();
+    }
+
+    /** HTML labels (KaTeX) at 3D points, re-projected every frame. */
+    _clearLabels() { this.lbls.forEach(l => l.el.remove()); this.lbls = []; }
+    _label(tex, pos, color, dy) {
+      if (!this.labelLayer) return;
+      const el = document.createElement('div');
+      el.className = 'elbl';
+      el.style.color = color;
+      katex.render(tex, el, { throwOnError: false });
+      this.labelLayer.appendChild(el);
+      this.lbls.push({ el, pos: pos.clone(), dy: dy || 0 });
+    }
+    _placeLabels() {
+      if (!this.lbls.length) return;
+      const w = this.container.clientWidth, h = this.container.clientHeight;
+      const v = V3(0, 0, 0);
+      this.lbls.forEach(l => {
+        v.copy(l.pos).project(this.camera);
+        if (v.z > 1 || v.z < -1) { l.el.style.display = 'none'; return; }
+        l.el.style.display = '';
+        l.el.style.transform = 'translate(' + ((v.x + 1) / 2 * w + 6).toFixed(1) + 'px,' + ((1 - v.y) / 2 * h - 10 + l.dy).toFixed(1) + 'px)';
+      });
     }
 
     _dispose(obj) {
@@ -184,6 +213,7 @@
     /** Dynamic objects: P, geodesics, fan, loop. */
     update(st) {
       while (this.dynGroup.children.length) { const ch = this.dynGroup.children.pop(); this._dispose(ch); }
+      this._clearLabels();
       const sp = this.space;
       if (!sp || !sp.embedded) return;
       const S = this.size || 1;
@@ -204,6 +234,7 @@
           for (let q = 0; q <= 14; q++) { const p = g.pts[Math.round((g.pts.length - 1) * q / 14)]; this._arrow(p.u, p.W[0], sc, '#f472b6'); }
         }
       }
+      if (st.curveOn && R.curve && !R.curve.error) this._drawCurve(st, R.curve, R.curveAt);
       if (R.loop && !R.loop.error) {
         const L = R.loop;
         this._line(L.pts.map(p => p.u), 0xa78bfa);
@@ -215,6 +246,76 @@
         this._arrow(L.pts[0].u, L.pts[0].W[0], sc, '#ffffff');
       }
     }
+    /** The studied curve: tube, marker, Frenet frame, curvature vector split, osculating circle, tangent plane. */
+    _drawCurve(st, c, at) {
+      const C = CV.CURVE_COL, S = this.size || 1;
+      const pts = c.frames.filter(f => f.ok && f.x).map(f => V3(f.x[0], f.x[1], f.x[2]));
+      if (pts.length > 2) {
+        const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.min(800, pts.length * 2), S * 0.0045, 6, false);
+        const m = new THREE.Mesh(tube, new THREE.MeshPhongMaterial({ color: C.curve, emissive: new THREE.Color(C.curve).multiplyScalar(0.35) }));
+        this.dynGroup.add(m);
+      }
+      if (!at) return;
+      const f = at.frame;
+      if (!f.ok || !f.T) return;
+      const X = V3(f.x[0], f.x[1], f.x[2]);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(S * 0.011, 20, 14), new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x666666 }));
+      dot.position.copy(X);
+      dot.renderOrder = 7;
+      this.dynGroup.add(dot);
+      const L = S * 0.15;
+      const arrow = (vec, len, color, tex, opacity, dy) => {
+        const v = V3(vec[0], vec[1], vec[2]);
+        if (!(len > 1e-9) || !(v.length() > 0)) return;
+        const a = new THREE.ArrowHelper(v.clone().normalize(), X, len, new THREE.Color(color).getHex(), Math.min(len * 0.3, L * 0.3), Math.min(len * 0.16, L * 0.15));
+        a.traverse(o => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; o.material.opacity = opacity || 1; } o.renderOrder = 8; });
+        this.dynGroup.add(a);
+        if (tex) this._label(tex, X.clone().add(v.clone().normalize().multiplyScalar(len * 1.05)), color, dy);
+      };
+      if (st.cvPlane) {
+        const s = L * 1.25;
+        const T = V3(...f.T), U = V3(...f.uS);
+        const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => X.clone().addScaledVector(T, a * s).addScaledVector(U, b * s));
+        const g = new THREE.BufferGeometry().setFromPoints(q);
+        g.setIndex([0, 1, 2, 0, 2, 3]);
+        const plane = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+        plane.renderOrder = 6;
+        this.dynGroup.add(plane);
+        const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(q), new THREE.LineBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.45, depthTest: false }));
+        this.dynGroup.add(edge);
+      }
+      if (st.cvFrenet) {
+        arrow(f.T, L, C.T, '\\mathbf T');
+        if (f.N) arrow(f.N, L, C.N, '\\mathbf N');
+        if (f.B) arrow(f.B, L, C.B, '\\mathbf B');
+      }
+      if (st.cvSplit) {
+        const kl = k => L * 1.3 * Math.abs(k) / (c.kref || 1);
+        arrow(f.n, L * 0.8, C.n, '\\mathbf n', 0.6);
+        arrow(f.uS, L * 0.8, C.u, '\\mathbf u', 0.6);
+        if (f.kappa > 1e-9) arrow(f.K, kl(f.kappa), C.K, '\\mathbf K', 1, -20);
+        if (Math.abs(f.kn) > 1e-9) arrow(f.n.map(x => x * Math.sign(f.kn)), kl(f.kn), C.kn, '\\kappa_{(n)}\\mathbf n');
+        if (Math.abs(f.kg) > 1e-9) arrow(f.uS.map(x => x * Math.sign(f.kg)), kl(f.kg), C.kg, '\\kappa_{(g)}\\mathbf u');
+      }
+      if (st.cvOsc && f.kappa > 1e-9 && 1 / f.kappa < S * 3) {
+        const R = 1 / f.kappa;
+        const N = V3(...f.N), T = V3(...f.T);
+        const ctr = X.clone().addScaledVector(N, R);
+        const cp = [];
+        for (let q = 0; q <= 96; q++) {
+          const a = 2 * Math.PI * q / 96;
+          cp.push(ctr.clone().addScaledVector(N, -R * Math.cos(a)).addScaledVector(T, R * Math.sin(a)));
+        }
+        const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(cp), new THREE.LineDashedMaterial({ color: C.N, dashSize: S * 0.02, gapSize: S * 0.012, depthTest: false, transparent: true }));
+        l.computeLineDistances();
+        l.renderOrder = 7;
+        this.dynGroup.add(l);
+        const cm = new THREE.Mesh(new THREE.SphereGeometry(S * 0.006, 12, 8), new THREE.MeshBasicMaterial({ color: C.N }));
+        cm.position.copy(ctr);
+        this.dynGroup.add(cm);
+      }
+    }
+
     _len(u, W) {
       const J = this.space.jac(u);
       return Math.hypot(J[0][0] * W[0] + J[1][0] * W[1], J[0][1] * W[0] + J[1][1] * W[1], J[0][2] * W[0] + J[1][2] * W[1]);

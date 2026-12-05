@@ -16,7 +16,10 @@ Conventions used throughout the app are the book's:
 
 | §1.5 topic | where | what to try |
 |---|---|---|
-| Space curves, Frenet–Serret, curvature and torsion | lab → 3D system → *Surface* tab (numeric) → *Curves through P* | *Helical* system: the z-curves are helices (κ, τ ≠ 0); *Spherical*: meridians vs latitude circles |
+| Space curves, Frenet–Serret, curvature and torsion (1.5.1–1.5.13) | Intrinsic page → *Curve on the surface* (3D view: T, N, B, K = dT/ds, osculating circle; graph of κ, τ against s; residuals of 1.5.13 in *Experiments*); lab → *Surface* tab → *Curves through P* | *Cylinder* → helix: κ = 1/(1+c²), τ = c/(1+c²); *Torus* → torus knot; run the marker with ▶ |
+| Curvature vector on a surface K = κ(n) n + κ(g) u (1.5.23–1.5.25) | Intrinsic page → *Curve on the surface* with “K = κ(n)n + κ(g)u” and the tangent plane | *Sphere* latitude: κ = 1/sin θ splits into κ(n) = 1 and κ(g) = cot θ; *Cylinder* helix: κ(g) = 0 (a geodesic), all curvature normal |
+| Normal curvature as II/I, Meusnier | *Experiments* → κ(n) = K·n against b_αβu′u′/a_αβu′u′ | *Saddle*: the diagonal x = y is a straight line (κ = 0) – an asymptotic direction |
+| Geodesic curvature from the metric only (1.5.48) | *Experiments* → κ(g) = (T × K)·n against the metric formula; abstract metrics show only κ(g) | *Hyperbolic half-plane*: the horocycle y = 1 has κ(g) = 1, the half-circles κ(g) = 0 |
 | Surfaces, first fundamental form, arc length on a surface | lab *Surface* tab; Intrinsic page *Metric* tab | any 3D system: the coordinate surfaces are spheres, cones, tori, paraboloids, helicoids … |
 | Second fundamental form, normal curvature, Euler's formula, principal curvatures and directions | lab *Surface* tab; left panel *Colour by* and *Normal & principal directions* | *Toroidal*: torus (v = const) is elliptic outside, hyperbolic inside; *Helical*: θ = const is a helicoid (H = 0) |
 | Gauss, Weingarten, Codazzi equations; third form c − 2Hb + Ka = 0 | lab *Surface* tab (numeric checks) | change parameters and watch the residuals stay ~0 |

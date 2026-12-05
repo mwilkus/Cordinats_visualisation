@@ -137,6 +137,7 @@
       if (R.loop && !R.loop.error) this._drawLoop(st, R.loop);
       if (R.fan) this._drawFan(st, R.fan);
       if (R.geo) this._drawGeodesic(st, R.geo);
+      if (st.curveOn && R.curve && !R.curve.error) this._drawCurve(st, R.curve, R.curveAt);
       this._drawPoint(st);
     }
 
@@ -549,6 +550,39 @@
       const last = L.pts[L.pts.length - 1];
       this._vecArrow(st, last.u, last.W[0], sc, '#f0abfc');
       this._vecArrow(st, L.pts[0].u, L.pts[0].W[0], sc, '#ffffff', true);
+    }
+
+    /** The studied curve with T, u = n × T and the geodesic curvature vector κ(g)u at the marker. */
+    _drawCurve(st, c, at) {
+      const C = CV.CURVE_COL;
+      this._polyline(c.pts.map(p => p.u), st, C.curve, 2.6);
+      if (!at || !at.frame.ok) return;
+      const f = at.frame;
+      const s = this.uToScreen(f.u, st);
+      const cx = this.ctx;
+      const sc = this._scaleFor(st, f.u, f.Tc, 56);
+      const scU = this._scaleFor(st, f.u, f.uc, 28);
+      this._vecArrow(st, f.u, f.Tc, sc, C.T);
+      this._vecArrow(st, f.u, f.uc, scU, C.u, true);
+      const kg = this.space.embedded ? f.kg : f.kgInt;
+      const kgS = scU * 2.4 * Math.abs(kg) / (c.kref || 1);
+      if (Math.abs(kg) > 1e-9) this._vecArrow(st, f.u, f.uc.map(x => x * Math.sign(kg)), kgS, C.kg);
+      cx.fillStyle = '#ffffff';
+      cx.beginPath(); cx.arc(s[0], s[1], 4.5, 0, 2 * Math.PI); cx.fill();
+      cx.font = '600 12px ' + this._fonts().sans;
+      const lab = (vec, k, text, color) => {
+        const [a, b] = st.axes, wa = this.wrapAB(f.u, st), J = this.planeJac(wa[0], wa[1], st);
+        const dp = [J[0][0] * vec[0] + J[0][1] * vec[1], J[1][0] * vec[0] + J[1][1] * vec[1]];
+        let v = [dp[0] * this.k * k, -dp[1] * this.k * k];
+        const Lv = Math.hypot(v[0], v[1]);
+        if (Lv > 90) v = v.map(x => x * 90 / Lv);
+        if (!(Lv > 3)) return;
+        cx.fillStyle = color; cx.fillText(text, s[0] + v[0] * 1.12 + 3, s[1] + v[1] * 1.12 + 4);
+        void a; void b;
+      };
+      lab(f.Tc, sc, 'T', C.T);
+      lab(f.uc, scU, 'u', C.u);
+      if (Math.abs(kg) > 1e-9) lab(f.uc.map(x => x * Math.sign(kg)), kgS, 'κ(g) u', C.kg);
     }
 
     _drawPoint(st) {

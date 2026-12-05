@@ -26,6 +26,9 @@
     geoOn: true, geoInit: 'dir', geoMode: 'single', psi: 60, T: 3, fanN: 18, transport: true, chi: 90,
     vcomp: [0, 0], norm: 'none', solve: 0,
     loopOn: false, loopType: 'rect', ha: 0.4, hb: 0.4,
+    // curve on the surface (§1.5): source, formula, marker position (fraction of the arc length), glyphs
+    curveOn: false, curveSrc: 'custom', curveU: '', curveV: '', curveT0: '0', curveT1: '1', curveQ: 0.25,
+    cvFrenet: true, cvSplit: true, cvOsc: false, cvPlane: true, playing: false,
     mode: 'alg', tab: 'metric',
     results: {}, handleVec: null, handleDrag: false, fast: false
   };
@@ -86,7 +89,8 @@
     const sr = [0, 1].map(i => sp.sampleRange(i));
     state.ha = lp.ha || +(0.12 * (sr[0][1] - sr[0][0])).toPrecision(2);
     state.hb = lp.hb || +(0.12 * (sr[1][1] - sr[1][0])).toPrecision(2);
-    if (sp.n !== 2) state.loopOn = false;
+    if (sp.n !== 2) { state.loopOn = false; state.curveOn = false; }
+    setDefaultCurve(sp);
     $('sp-select').value = id;
     if (def.examples && def.examples.length) applyExample(def.examples[0], true);
     chart.setSpace(sp, state);
@@ -96,6 +100,7 @@
     buildViewCard();
     buildGeoCard();
     buildLoopCard();
+    buildCurveCard();
     setView(state.view);
     renderFormula();
     schedule();
@@ -289,6 +294,155 @@
     $('geo-solve').value = state.solve;
   }
 
+  function setDefaultCurve(sp) {
+    const ex = sp.def.curves && sp.def.curves[0];
+    if (ex) { applyCurveExample(ex); return; }
+    // a small coordinate circle around P
+    const P = state.point, r = [0, 1].map(i => { const [lo, hi] = sp.sampleRange(i); return +(0.15 * (hi - lo)).toPrecision(2); });
+    const f = v => +(+v).toPrecision(4);
+    state.curveSrc = 'custom';
+    state.curveU = f(P[0]) + ' + ' + r[0] + '*cos(t)'; state.curveV = f(P[1]) + ' + ' + r[1] + '*sin(t)';
+    state.curveT0 = '0'; state.curveT1 = '2*pi';
+  }
+  function applyCurveExample(ex) {
+    state.curveSrc = 'custom';
+    state.curveU = ex.u; state.curveV = ex.v; state.curveT0 = String(ex.t0); state.curveT1 = String(ex.t1);
+  }
+
+  function buildCurveCard() {
+    const sp = state.space;
+    $('card-curve').classList.toggle('hidden', sp.n !== 2);
+    $('t-curve').checked = state.curveOn;
+    $('curve-body').classList.toggle('off', !state.curveOn);
+    $('cv-source').value = state.curveSrc;
+    $('cv-source').querySelector('[value=c0]').textContent = CV.uniName(sp.cnames[0]) + '-curve through P';
+    if (sp.n === 2) $('cv-source').querySelector('[value=c1]').textContent = CV.uniName(sp.cnames[1]) + '-curve through P';
+    $('cv-custom').classList.toggle('hidden', state.curveSrc !== 'custom');
+    const exs = sp.def.curves || [];
+    $('cv-example').innerHTML = '<option value="">' + (exs.length ? 'Examples…' : 'No stored examples') + '</option>' + exs.map((e, k) => '<option value="' + k + '">' + e.name + '</option>').join('');
+    $('cv-example').disabled = !exs.length;
+    tex(CV.symTex(sp.cnames[0]) + '(t) =', $('cv-lu'));
+    if (sp.n === 2) tex(CV.symTex(sp.cnames[1]) + '(t) =', $('cv-lv'));
+    $('cv-u').value = state.curveU; $('cv-v').value = state.curveV;
+    $('cv-t0').value = state.curveT0; $('cv-t1').value = state.curveT1;
+    $('cv-q').value = Math.round(state.curveQ * 1000);
+    ['frenet', 'split', 'osc', 'plane'].forEach(k => { $('t-cv-' + k).checked = state['cv' + k[0].toUpperCase() + k.slice(1)]; });
+  }
+
+  /** Curve specification from the current settings (or {error}). */
+  function curveSpec() {
+    const sp = state.space, R = state.results || {};
+    if (state.curveSrc === 'geo') {
+      if (!R.geo) return { error: 'turn on “Geodesics from P” with a single geodesic' };
+      return { type: 'geo', geo: R.geo };
+    }
+    if (state.curveSrc === 'c0' || state.curveSrc === 'c1') {
+      const i = state.curveSrc === 'c0' ? 0 : 1;
+      let range = sp.sampleRange(i);
+      const [lo, hi] = sp.range(i);
+      if (!(Number.isFinite(lo) && Number.isFinite(hi))) { const w = range[1] - range[0]; range = [Math.max(lo, state.point[i] - w / 2), Math.min(hi, state.point[i] + w / 2)]; }
+      return { type: 'coord', i, P: state.point.slice(0, 2), range };
+    }
+    const t0 = CV.parseNum(state.curveT0), t1 = CV.parseNum(state.curveT1);
+    if (!Number.isFinite(t0) || !Number.isFinite(t1)) return { error: 't range: enter numbers (pi allowed)' };
+    return { type: 'expr', u: state.curveU, v: state.curveV, t0, t1 };
+  }
+
+  function computeCurve(R) {
+    const sp = state.space;
+    if (!state.curveOn || sp.n !== 2) return;
+    const spec = curveSpec();
+    if (spec.error) { R.curve = { error: spec.error }; return; }
+    const c = CV.curves.analyse(sp, spec, state.fast ? 200 : 500);
+    R.curve = c;
+    if (!c.error) {
+      R.curveAt = CV.curves.at(c, state.curveQ);
+      // reference magnitude for drawing curvature vectors in proportion along the curve
+      let kmax = 0;
+      c.frames.forEach(f => { if (f.ok) kmax = Math.max(kmax, sp.embedded ? f.kappa : Math.abs(f.kgInt)); });
+      c.kref = kmax || 1;
+    }
+  }
+
+  /** Move only the marker (no recomputation of the curve). */
+  function setMarker(q) {
+    state.curveQ = Math.max(0, Math.min(1, q));
+    const R = state.results || {};
+    if (R.curve && !R.curve.error) R.curveAt = CV.curves.at(R.curve, state.curveQ);
+    $('cv-q').value = Math.round(state.curveQ * 1000);
+    chart.request();
+    if (state.view === '3d') embed.update(state);
+    drawCurvePlot();
+    if (state.tab === 'experiments') renderPanelSoon();
+  }
+
+  function togglePlay(on) {
+    state.playing = on === undefined ? !state.playing : on;
+    $('cv-play').innerHTML = state.playing ? '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
+    if (!state.playing) return;
+    let last = performance.now();
+    const tick = now => {
+      if (!state.playing) return;
+      const dq = (now - last) / 9000; last = now;
+      let q = state.curveQ + dq;
+      if (q > 1) q -= 1;
+      setMarker(q);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  const CC = () => CV.CURVE_COL;
+  function drawCurvePlot() {
+    const box = $('curve-plot-box');
+    const R = state.results || {};
+    const c = R.curve;
+    const show = state.curveOn && state.space.n === 2 && c && !c.error;
+    box.classList.toggle('hidden', !show);
+    if (!show) return;
+    const cv = $('curve-plot'), ctx = cv.getContext('2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = 380, H = 132;
+    if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const emb = state.space.embedded;
+    const series = emb
+      ? [['κ', f => f.kappa, CC().K], ['κ(n)', f => f.kn, CC().kn], ['κ(g)', f => f.kg, CC().kg], ['τ', f => f.tau, CC().B]]
+      : [['κ(g)', f => f.kgInt, CC().kg]];
+    const fr = c.frames.filter(f => f.ok);
+    // robust range: torsion spikes where κ → 0 would otherwise flatten everything else (clipped)
+    const all = [];
+    series.forEach(([, g]) => fr.forEach(f => { const v = g(f); if (Number.isFinite(v)) all.push(v); }));
+    let lo = Math.min(0, CV.quantile(all, 0.03)), hi = Math.max(0, CV.quantile(all, 0.97));
+    const curveMax = Math.max(...fr.map(f => Math.max(Math.abs(emb ? f.kappa : f.kgInt) || 0)));
+    hi = Math.max(hi, Math.min(curveMax, 1e9)); if (emb) lo = Math.min(lo, -Math.min(curveMax, 1e9) * (all.some(v => v < 0) ? 1 : 0));
+    const pad = 0.08 * ((hi - lo) || 1);
+    lo -= pad; hi += pad;
+    if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    const L = c.length || 1;
+    const X = s => 30 + (W - 36) * s / L, Y = v => 6 + (H - 22) * (1 - (v - lo) / (hi - lo));
+    // axes
+    ctx.strokeStyle = 'rgba(160,170,195,0.25)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(30, Y(0)); ctx.lineTo(W - 6, Y(0)); ctx.stroke();
+    ctx.fillStyle = '#7d869b'; ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText(plain(hi - pad, 2), 0, 12); ctx.fillText('0', 18, Y(0) + 3); ctx.fillText(plain(lo + pad, 2), 0, H - 18);
+    ctx.fillText('s = 0', 30, H - 4); ctx.fillText(plain(L, 3), W - 40, H - 4);
+    series.forEach(([, g, col], k) => {
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.setLineDash(k === 3 ? [4, 3] : []);
+      ctx.beginPath();
+      let pen = false;
+      fr.forEach(f => { let v = g(f); if (!Number.isFinite(v)) { pen = false; return; } v = Math.max(lo, Math.min(hi, v)); const x = X(f.s), y = Y(v); if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; } });
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    if (R.curveAt) {
+      const x = X(R.curveAt.frame.s);
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.moveTo(x, 4); ctx.lineTo(x, H - 16); ctx.stroke();
+    }
+    $('curve-plot-legend').innerHTML = series.map(([nm, , col]) => '<span style="--c:' + col + '">' + nm + '</span>').join('') + '<span style="--c:transparent">against arc length s</span>';
+  }
+
   function buildLoopCard() {
     const sp = state.space;
     $('card-loop').classList.toggle('hidden', sp.n !== 2);
@@ -378,6 +532,9 @@
       } else R.loop = { error: 'the metric is not positive definite at P' };
     }
     state.results = R;
+    computeCurve(R);
+    $('cv-status').innerHTML = R.curve && R.curve.error ? '<span class="warn">' + R.curve.error + '</span>' : '';
+    drawCurvePlot();
     if (state.tab === 'experiments') renderPanelSoon();
     chart.request();
     if (state.view === '3d') embed.update(state);
@@ -404,6 +561,16 @@
     }
     if (state.loopOn && sp.n === 2) row('#a78bfa', 'loop and transported vector (start dashed white, end pink)');
     if (state.showTissot && state.view === '2d') row('rgba(125,211,252,0.8)', 'metric ellipses g(du,du) = ε²');
+    if (state.curveOn && sp.n === 2) {
+      row(CC().curve, 'the curve and its marker');
+      if (sp.embedded && state.view === '3d') {
+        if (state.cvFrenet) { row(CC().T, 'T = dr/ds'); row(CC().N, 'N (principal normal)'); row(CC().B, 'B = T × N'); }
+        if (state.cvSplit) { row(CC().K, 'K = dT/ds = κN'); row(CC().kn, 'κ(n) n  (normal part)'); row(CC().kg, 'κ(g) u  (geodesic part)'); row(CC().n, 'n (surface normal), u = n × T', true); }
+        if (state.cvOsc) row(CC().N, 'osculating circle, radius 1/κ', true);
+      } else {
+        row(CC().T, 'T (unit tangent, drawn in the chart)'); row(CC().kg, 'κ(g) u (geodesic curvature vector)'); row(CC().u, 'u = n × T', true);
+      }
+    }
     $('legend').innerHTML = rows.join('');
   }
 
@@ -663,6 +830,30 @@
       }
       html += block('Orbit: perihelion advance', 'Successive minima of the radius coordinate and the angle they advance by, beyond a full turn. In Newtonian gravity bound orbits close (advance 0); in the Schwarzschild metric they precess. p = a(1 − e²) is the semi-latus rectum; for Mercury the weak-field value gives the famous 43″ per century.', kv(rows));
     }
+    if (R.curve) {
+      const c = R.curve;
+      if (c.error) html += block('Curve on the surface', '', '<p class="cap warn-line">' + c.error + '</p>');
+      else if (R.curveAt) {
+        const f = R.curveAt.frame;
+        const v3 = v => (v ? '(' + v.map(x => plain(x, 4)).join(', ') + ')' : '–');
+        const rows = [['s / length', plain(f.s, 5) + ' / ' + plain(c.length, 5)], ['u(t)', '(' + f.u.map(x => plain(x, 5)).join(', ') + ')']];
+        if (sp.embedded && f.T) {
+          rows.push(['T = dr/ds', v3(f.T)], ['K = dT/ds', v3(f.K)], ['κ = |K|', plain(f.kappa, 6) + (f.kappa > 1e-9 ? '  (radius ' + plain(1 / f.kappa, 5) + ')' : '')],
+            ['N = K/κ', v3(f.N)], ['B = T × N', v3(f.B)], ['τ', plain(f.tau, 6)],
+            ['n (surface)', v3(f.n)], ['u = n × T', v3(f.uS)],
+            ['κ(n) = K·n', plain(f.kn, 6)], ['κ(n) = II/I = b<sub>αβ</sub>u′<sup>α</sup>u′<sup>β</sup>/a<sub>αβ</sub>u′<sup>α</sup>u′<sup>β</sup>', plain(f.knForm, 6)],
+            ['κ(g) = (T × K)·n', plain(f.kg, 6)], ['κ(g) from the metric only (1.5.48)', plain(f.kgInt, 6)],
+            ['κ(n)² + κ(g)² − κ²', plain(f.kn * f.kn + f.kg * f.kg - f.kappa * f.kappa, 2)]);
+          if (R.curveAt.frenet) rows.push(['Frenet–Serret residuals (1.5.13)', R.curveAt.frenet.map(v => plain(v, 2)).join(', ')]);
+        } else {
+          rows.push(['T (coordinates)', '(' + f.Tc.map(x => plain(x, 5)).join(', ') + ')'], ['u = n × T (coordinates)', '(' + f.uc.map(x => plain(x, 5)).join(', ') + ')'],
+            ['κ(g) (metric only)', plain(f.kgInt, 6)]);
+        }
+        html += block('Curve on the surface at the marker',
+          'T = dr/ds is a unit vector, so K = dT/ds is perpendicular to it (1.5.3); κ = |K| and N = K/κ, B = T × N give the Frenet–Serret formulas dT/ds = κN, dN/ds = τB − κT, dB/ds = −τN (1.5.13; residuals by finite differences). K lies in the plane of the surface normal n and u = n × T: K = κ(n) n + κ(g) u (1.5.23). κ(n) also equals II/I, a property of the surface and the direction only (Meusnier); κ(g) needs only the metric – it is the curvature an inhabitant of the surface measures, and it vanishes exactly on geodesics.' +
+          (sp.embedded ? '' : ' This space has no embedding: κ, τ and κ(n) do not exist, κ(g) does.'), kv(rows));
+      }
+    }
     if (R.loop) {
       const L = R.loop;
       if (L.error) html += block('Holonomy', '', '<p class="cap warn-line">' + L.error + '</p>');
@@ -760,6 +951,42 @@
     $('f-ha').appendChild(fields.ha.el);
     fields.hb = new CV.NumField({ value: state.hb, min: 0.01, max: 2, log: true, hardMin: 0, settings: true, onChange: (v, f) => { state.hb = v; schedule(!f); if (f) renderPanelSoon(); } });
     $('f-hb').appendChild(fields.hb.el);
+    // curve on the surface
+    tog('t-curve', v => {
+      state.curveOn = v; $('curve-body').classList.toggle('off', !v);
+      if (!v) togglePlay(false);
+      renderLegend(); schedule(); renderPanelSoon();
+    });
+    $('cv-source').addEventListener('change', e => { state.curveSrc = e.target.value; buildCurveCard(); schedule(); renderPanelSoon(); });
+    $('cv-example').addEventListener('change', e => {
+      const k = e.target.value;
+      if (k === '') return;
+      applyCurveExample(state.space.def.curves[+k]);
+      e.target.value = '';
+      buildCurveCard(); schedule(); renderPanelSoon();
+    });
+    let cvT = null;
+    ['cv-u', 'cv-v', 'cv-t0', 'cv-t1'].forEach(id => $(id).addEventListener('input', () => {
+      state.curveU = $('cv-u').value; state.curveV = $('cv-v').value; state.curveT0 = $('cv-t0').value; state.curveT1 = $('cv-t1').value;
+      clearTimeout(cvT); cvT = setTimeout(() => { schedule(); renderPanelSoon(); }, 250);
+    }));
+    $('cv-q').addEventListener('input', e => setMarker(+e.target.value / 1000));
+    $('cv-play').addEventListener('click', () => togglePlay());
+    [['frenet', 'cvFrenet'], ['split', 'cvSplit'], ['osc', 'cvOsc'], ['plane', 'cvPlane']].forEach(([k, key]) =>
+      tog('t-cv-' + k, v => { state[key] = v; renderLegend(); chart.request(); if (state.view === '3d') embed.update(state); }));
+    $('curve-plot').addEventListener('pointerdown', ev => {
+      const R = state.results;
+      if (!R || !R.curve || R.curve.error) return;
+      const move = e => { const r = $('curve-plot').getBoundingClientRect(); setMarker((e.clientX - r.left - 30) / (r.width - 36)); };
+      move(ev);
+      const el = $('curve-plot');
+      el.setPointerCapture(ev.pointerId);
+      const mm = e => move(e);
+      const up = () => { el.removeEventListener('pointermove', mm); el.removeEventListener('pointerup', up); };
+      el.addEventListener('pointermove', mm);
+      el.addEventListener('pointerup', up);
+    });
+
     // right panel
     $('seg-mode').addEventListener('click', e => {
       const b = e.target.closest('button[data-mode]');
@@ -845,7 +1072,7 @@
       onEmbedInfo: info => { embedInfo = info; renderBgLegend(); }
     };
     chart = new CV.ChartView($('chart'), cb);
-    embed = new CV.EmbedView($('embed3d'), cb);
+    embed = new CV.EmbedView($('embed3d'), cb, $('embed-labels'));
     editor = new CV.SpaceEditor();
     bindControls();
     const imported = importFromLab();

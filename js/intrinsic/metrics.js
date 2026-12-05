@@ -17,7 +17,25 @@
       coords: [{ n: 'theta', min: 0, max: PI, def: 1.0 }, { n: 'phi', min: 0, max: 2 * PI, periodic: true, def: 0.4 }],
       embed: ['a*sin(theta)*cos(phi)', 'a*sin(theta)*sin(phi)', 'a*cos(theta)'], display: { type: 'polar' },
       geo: { psi: 70, T: 6.28 }, loop: { type: 'circle' },
+      curves: [
+        { name: 'Latitude circle θ = 1', u: '1', v: 't', t0: 0, t1: 6.2832 },
+        { name: 'Meridian (great circle)', u: 't', v: '0.4', t0: 0.05, t1: 3.09 },
+        { name: 'Spiral θ = 0.3 + 0.12 t', u: '0.3 + 0.12*t', v: 't', t0: 0, t1: 20 }
+      ],
       note: 'K = 1/a² everywhere. Geodesics are great circles; a vector carried around the latitude θ = θ₀ comes back turned by 2π(1 − cos θ₀) – the area of the cap times K (Gauss–Bonnet). The poles θ = 0, π are only coordinate singularities.'
+    },
+    {
+      id: 'cylinder', group: 'surf', name: 'Cylinder',
+      params: [{ n: 'a', value: 1, min: 0.3, max: 3 }],
+      coords: [{ n: 'phi', min: 0, max: 2 * PI, periodic: true, def: 0.5 }, { n: 'z', min: '-inf', max: 'inf', def: 0 }],
+      embed: ['a*cos(phi)', 'a*sin(phi)', 'z'],
+      geo: { psi: 30, T: 8 }, loop: { type: 'rect', ha: 0.5, hb: 0.5 },
+      curves: [
+        { name: 'Helix z = 0.3 φ (a geodesic)', u: 't', v: '0.3*t', t0: 0, t1: 12.566 },
+        { name: 'Circle z = 0 (geodesic, κ = κ(n))', u: 't', v: '0', t0: 0, t1: 6.2832 },
+        { name: 'Wave z = 0.4 sin(3φ)', u: 't', v: '0.4*sin(3*t)', t0: 0, t1: 6.2832 }
+      ],
+      note: 'Intrinsically flat (K = 0): unrolled it is a plane strip, so its geodesics are the helices, circles and rulings – straight lines of the strip. A helix still bends and twists in space (κ, τ ≠ 0), but all its curvature is normal curvature: κ(g) = 0.'
     },
     {
       id: 'torus', group: 'surf', name: 'Torus',
@@ -26,6 +44,11 @@
       coords: [{ n: 'u', min: 0, max: 2 * PI, periodic: true, def: 0.3 }, { n: 'v', min: 0, max: 2 * PI, periodic: true, def: 0.6 }],
       embed: ['(R+r*cos(v))*cos(u)', '(R+r*cos(v))*sin(u)', 'r*sin(v)'],
       geo: { psi: 40, T: 14 }, loop: { type: 'rect', ha: 0.5, hb: 0.6 },
+      curves: [
+        { name: 'Outer equator v = 0 (a geodesic)', u: 't', v: '0', t0: 0, t1: 6.2832 },
+        { name: 'Top circle v = π/2 (κ(n) = 0)', u: 't', v: 'pi/2', t0: 0, t1: 6.2832 },
+        { name: 'Torus knot u = 2t, v = 3t', u: '2*t', v: '3*t', t0: 0, t1: 6.2832 }
+      ],
       note: 'K = cos v / (r (R + r cos v)): positive on the outside (v ≈ 0), negative on the inside (v ≈ π), zero on the top and bottom circles. ∫K dA over the whole torus is 0 (Euler characteristic 0).'
     },
     {
@@ -66,6 +89,11 @@
       coords: [{ n: 'x', min: '-inf', max: 'inf', def: 0.4 }, { n: 'y', min: '-inf', max: 'inf', def: 0.3 }],
       embed: ['x', 'y', 'k*(x^2-y^2)'],
       geo: { psi: 20, T: 3 }, loop: { type: 'rect', ha: 0.5, hb: 0.5 },
+      curves: [
+        { name: 'Diagonal x = y (straight line: κ = 0)', u: 't', v: 't', t0: -1.5, t1: 1.5 },
+        { name: 'Section y = 0 (parabola, geodesic)', u: 't', v: '0', t0: -1.5, t1: 1.5 },
+        { name: 'Circle x² + y² = 1', u: 'cos(t)', v: 'sin(t)', t0: 0, t1: 6.2832 }
+      ],
       note: 'Graph of a function (Monge patch). K = −4k²/(1 + 4k²(x² + y²))² < 0: nearby geodesics spread apart.'
     },
     {

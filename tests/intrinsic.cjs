@@ -1,6 +1,6 @@
 // Tests for the Intrinsic Geometry page logic (spaces, presets, experiments).  node tests/intrinsic.cjs
 const load = require('./load.cjs');
-const CV = load(['intrinsic/space.js', 'intrinsic/metrics.js', 'intrinsic/experiments.js']);
+const CV = load(['intrinsic/space.js', 'intrinsic/metrics.js', 'intrinsic/experiments.js', 'intrinsic/curves.js']);
 let failed = 0, passed = 0;
 const near = (a, b, tol, msg) => {
   const ok = Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -38,6 +38,30 @@ const C = Math.cosh, Sh = Math.sinh;
   }
   { const s = new CV.Space({ id: 'x', coords: [{ n: 'p', min: 0, max: 3, def: 1 }, { n: 'q', min: 0, max: 3, def: 0.7 }], metric: [['1+p^2*q', 'p*q/3'], ['2+sin(p*q)']] });
     near(s.metric.gaussK([1.1, 0.8]), s.metric.at([1.1, 0.8]).K, 1e-9, 'gaussK non-diagonal'); }
+  // curves on surfaces (1.5.1-1.5.48)
+  { const s = space('sphere'); const th = 1;
+    const c = CV.curves.analyse(s, { type: 'expr', u: '1', v: 't', t0: 0, t1: 6.2832 });
+    const f = CV.curves.at(c, 0.3).frame;
+    near(f.kappa, 1 / Math.sin(th), 1e-9, 'latitude kappa'); near(Math.abs(f.kn), 1, 1e-9, 'latitude kn');
+    near(Math.abs(f.kg), Math.cos(th) / Math.sin(th), 1e-9, 'latitude kg'); near(f.kgInt, f.kg, 1e-9, 'kg intrinsic = extrinsic');
+    near(f.kn, f.knForm, 1e-9, 'kn = II/I'); near(f.tau, 0, 1e-6, 'plane curve: tau = 0');
+    near(c.length, 2 * Math.PI * Math.sin(th), 1e-4, 'arc length');
+    const fs = CV.curves.at(c, 0.5).frenet; fs.forEach(v => near(v, 0, 1e-3, 'Frenet-Serret residual')); }
+  { const s = space('cylinder'); const c0 = 0.3;
+    const c = CV.curves.analyse(s, { type: 'expr', u: 't', v: c0 + '*t', t0: 0, t1: 12.566 });
+    const f = CV.curves.at(c, 0.4).frame;
+    near(f.kappa, 1 / (1 + c0 * c0), 1e-9, 'helix kappa'); near(Math.abs(f.tau), c0 / (1 + c0 * c0), 1e-5, 'helix tau');
+    near(f.kg, 0, 1e-9, 'helix is a geodesic'); near(f.kgInt, 0, 1e-9, 'helix kg intrinsic');
+    const fs = CV.curves.at(c, 0.4).frenet; fs.forEach(v => near(v, 0, 1e-3, 'Frenet-Serret helix')); }
+  { const s = space('halfplane'); // abstract metric: horocycle y = 1 has kg = 1, a geodesic semicircle kg = 0
+    const h = CV.curves.analyse(s, { type: 'expr', u: 't', v: '1', t0: -1, t1: 1 });
+    near(Math.abs(CV.curves.at(h, 0.5).frame.kgInt), 1, 1e-9, 'horocycle kg = 1');
+    const g = CV.curves.analyse(s, { type: 'expr', u: 'cos(t)', v: 'sin(t)', t0: 0.2, t1: 2.9 });
+    near(CV.curves.at(g, 0.3).frame.kgInt, 0, 1e-9, 'semicircle is a geodesic'); }
+  { const s = space('torus'); const fr = CV.geo.planeFrame(s, [0.3, 0.6], [0, 1]);
+    const g = CV.geo.geodesic(s, [0.3, 0.6], fr[0].map((x, i) => 0.6 * x + 0.8 * fr[1][i]), 6, []);
+    const c = CV.curves.analyse(s, { type: 'geo', geo: g });
+    near(CV.curves.at(c, 0.5).frame.kg, 0, 1e-6, 'computed geodesic has kg = 0'); }
   // every preset: symbolic curvature finishes and agrees numerically
   for (const def of CV.INTRINSIC_SPACES) {
     const s = new CV.Space(def);
