@@ -92,7 +92,8 @@
     if (sp.n !== 2) { state.loopOn = false; state.curveOn = false; }
     setDefaultCurve(sp);
     $('sp-select').value = id;
-    if (def.examples && def.examples.length) applyExample(def.examples[0], true);
+    state.geoEx = '';
+    if (def.examples && def.examples.length) applyExample(def.examples[0], true, 0);
     chart.setSpace(sp, state);
     if (sp.embedded) embed.setSpace(sp, state);
     buildSpaceCard();
@@ -107,8 +108,9 @@
     renderPanel();
   }
 
-  function applyExample(ex, silent) {
+  function applyExample(ex, silent, k) {
     const sp = state.space;
+    state.geoEx = k === undefined ? '' : String(k);
     state.point = ex.u.slice();
     state.vcomp = ex.v.slice();
     state.norm = ex.norm === 'timelike' ? 'unit' : ex.norm;
@@ -220,7 +222,11 @@
   }
   function syncPointRows() { fields.point.forEach((nf, i) => nf.set(state.point[i])); }
 
+  function clearGeoEx() { if (state.geoEx) { state.geoEx = ''; $('geo-example').value = ''; } }
+  function clearCurveEx() { if (state.curveEx) { state.curveEx = ''; $('cv-example').value = ''; } }
+
   function onPointChanged(fast) {
+    if (state.geoInit === 'comp') clearGeoEx();
     if (state.space.n > 2) chart.request(); // background depends on the other coordinates
     schedule(fast);
     if (state.mode === 'num' || state.tab === 'experiments') renderPanelSoon();
@@ -274,6 +280,7 @@
     const exs = sp.def.examples || [];
     ex.innerHTML = '<option value="">' + (exs.length ? 'Examples…' : 'No stored examples') + '</option>' + exs.map((e, k) => '<option value="' + k + '">' + e.name + '</option>').join('');
     ex.disabled = !exs.length;
+    ex.value = state.geoEx || '';
     const box = $('vcomp-rows');
     box.innerHTML = '';
     fields.vcomp = [];
@@ -283,7 +290,7 @@
       tex('\\dfrac{d' + CV.symTex(c) + '}{d\\tau}', lab);
       const nf = new CV.NumField({
         value: state.vcomp[i], min: -1, max: 1, digits: 6,
-        onChange: (v, final) => { state.vcomp[i] = v; schedule(!final); if (final) renderPanelSoon(); }
+        onChange: (v, final) => { state.vcomp[i] = v; clearGeoEx(); schedule(!final); if (final) renderPanelSoon(); }
       });
       row.append(lab, nf.el);
       box.appendChild(row);
@@ -296,7 +303,8 @@
 
   function setDefaultCurve(sp) {
     const ex = sp.def.curves && sp.def.curves[0];
-    if (ex) { applyCurveExample(ex); return; }
+    state.curveEx = '';
+    if (ex) { applyCurveExample(ex, 0); return; }
     // a small coordinate circle around P
     const P = state.point, r = [0, 1].map(i => { const [lo, hi] = sp.sampleRange(i); return +(0.15 * (hi - lo)).toPrecision(2); });
     const f = v => +(+v).toPrecision(4);
@@ -304,7 +312,8 @@
     state.curveU = f(P[0]) + ' + ' + r[0] + '*cos(t)'; state.curveV = f(P[1]) + ' + ' + r[1] + '*sin(t)';
     state.curveT0 = '0'; state.curveT1 = '2*pi';
   }
-  function applyCurveExample(ex) {
+  function applyCurveExample(ex, k) {
+    state.curveEx = k === undefined ? '' : String(k);
     state.curveSrc = 'custom';
     state.curveU = ex.u; state.curveV = ex.v; state.curveT0 = String(ex.t0); state.curveT1 = String(ex.t1);
   }
@@ -321,6 +330,7 @@
     const exs = sp.def.curves || [];
     $('cv-example').innerHTML = '<option value="">' + (exs.length ? 'Examples…' : 'No stored examples') + '</option>' + exs.map((e, k) => '<option value="' + k + '">' + e.name + '</option>').join('');
     $('cv-example').disabled = !exs.length;
+    $('cv-example').value = state.curveEx || '';
     tex(CV.symTex(sp.cnames[0]) + '(t) =', $('cv-lu'));
     if (sp.n === 2) tex(CV.symTex(sp.cnames[1]) + '(t) =', $('cv-lv'));
     $('cv-u').value = state.curveU; $('cv-v').value = state.curveV;
@@ -939,11 +949,10 @@
     $('geo-example').addEventListener('change', e => {
       const k = e.target.value;
       if (k === '') return;
-      applyExample(state.space.def.examples[+k]);
-      e.target.value = '';
+      applyExample(state.space.def.examples[+k], false, +k);
     });
-    $('geo-norm').addEventListener('change', e => { state.norm = e.target.value; schedule(); renderPanelSoon(); });
-    $('geo-solve').addEventListener('change', e => { state.solve = +e.target.value; schedule(); renderPanelSoon(); });
+    $('geo-norm').addEventListener('change', e => { state.norm = e.target.value; clearGeoEx(); schedule(); renderPanelSoon(); });
+    $('geo-solve').addEventListener('change', e => { state.solve = +e.target.value; clearGeoEx(); schedule(); renderPanelSoon(); });
     // loop
     tog('t-loop', v => { state.loopOn = v; $('loop-body').classList.toggle('off', !v); renderLegend(); schedule(); renderPanelSoon(); });
     segBind('seg-loop', v => { state.loopType = v; buildLoopCard(); schedule(); renderPanelSoon(); });
@@ -961,13 +970,13 @@
     $('cv-example').addEventListener('change', e => {
       const k = e.target.value;
       if (k === '') return;
-      applyCurveExample(state.space.def.curves[+k]);
-      e.target.value = '';
+      applyCurveExample(state.space.def.curves[+k], +k);
       buildCurveCard(); schedule(); renderPanelSoon();
     });
     let cvT = null;
     ['cv-u', 'cv-v', 'cv-t0', 'cv-t1'].forEach(id => $(id).addEventListener('input', () => {
       state.curveU = $('cv-u').value; state.curveV = $('cv-v').value; state.curveT0 = $('cv-t0').value; state.curveT1 = $('cv-t1').value;
+      clearCurveEx();
       clearTimeout(cvT); cvT = setTimeout(() => { schedule(); renderPanelSoon(); }, 250);
     }));
     $('cv-q').addEventListener('input', e => setMarker(+e.target.value / 1000));
