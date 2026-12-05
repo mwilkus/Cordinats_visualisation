@@ -31,6 +31,13 @@ const C = Math.cosh, Sh = Math.sinh;
     near(r.kretschmann, 12 / 5 ** 6, 1e-8, 'Kretschmann'); near(Math.max(...r.ricci.flat().map(Math.abs)), 0, 1e-10, 'Ricci 0'); }
   { const s = space('minkowski'); const r = s.metric.at([5, 1.1, 0.3, 0]); near(Math.max(...r.Rlow.map(c => Math.abs(c.v))), 0, 1e-10, 'Minkowski flat');
     const sg = s.signature([5, 1.1, 0.3, 0]); check(sg.pos === 1 && sg.neg === 3, 'signature −−−+'); }
+  // lean K (used in hot loops) equals the full computation
+  for (const def of CV.INTRINSIC_SPACES.filter(d => d.coords.length === 2)) {
+    const s = new CV.Space(def); const u = s.defaultPoint();
+    near(s.metric.gaussK(u), s.metric.at(u).K, 1e-9, 'gaussK ' + def.id);
+  }
+  { const s = new CV.Space({ id: 'x', coords: [{ n: 'p', min: 0, max: 3, def: 1 }, { n: 'q', min: 0, max: 3, def: 0.7 }], metric: [['1+p^2*q', 'p*q/3'], ['2+sin(p*q)']] });
+    near(s.metric.gaussK([1.1, 0.8]), s.metric.at([1.1, 0.8]).K, 1e-9, 'gaussK non-diagonal'); }
   // every preset: symbolic curvature finishes and agrees numerically
   for (const def of CV.INTRINSIC_SPACES) {
     const s = new CV.Space(def);

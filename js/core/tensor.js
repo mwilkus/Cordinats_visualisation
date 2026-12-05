@@ -291,23 +291,74 @@
     gamma(u) {
       const n = this.n, P = this._pi, np = this._np;
       const r = this._f1(this._fill(u));
-      const g = [...Array(n)].map((_, i) => [...Array(n)].map((__, j) => r[P[i][j]]));
-      const dg = [...Array(n)].map((_, k) => [...Array(n)].map((__, i) => [...Array(n)].map((___, j) => r[np + P[i][j] * n + k])));
-      const gi = inv(g);
-      const ok = !!gi && r.every(Number.isFinite) && gi.every(row => row.every(Number.isFinite));
-      const G = arr3(n);
-      const G1 = arr3(n); // [l][i][j]
+      let finite = true;
+      for (let q = 0; q < r.length; q++) if (!Number.isFinite(r[q])) { finite = false; break; }
+      const g = new Array(n), dg = new Array(n);
+      for (let i = 0; i < n; i++) {
+        g[i] = new Array(n);
+        for (let j = 0; j < n; j++) g[i][j] = r[P[i][j]];
+      }
+      for (let k = 0; k < n; k++) {
+        dg[k] = new Array(n);
+        for (let i = 0; i < n; i++) {
+          dg[k][i] = new Array(n);
+          for (let j = 0; j < n; j++) dg[k][i][j] = r[np + P[i][j] * n + k];
+        }
+      }
+      const gi = finite ? inv(g) : null;
+      let ok = finite && !!gi;
+      if (ok) for (let i = 0; i < n && ok; i++) for (let j = 0; j < n; j++) if (!Number.isFinite(gi[i][j])) { ok = false; break; }
+      const G = arr3(n), G1 = arr3(n); // G1[l][i][j]
       if (ok) {
         for (let l = 0; l < n; l++) for (let i = 0; i < n; i++) for (let j = i; j < n; j++) {
           G1[l][i][j] = G1[l][j][i] = 0.5 * (dg[i][j][l] + dg[j][i][l] - dg[l][i][j]);
         }
         for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = i; j < n; j++) {
-          let s = 0;
-          for (let l = 0; l < n; l++) s += gi[k][l] * G1[l][i][j];
-          G[k][i][j] = G[k][j][i] = s;
+          let sum = 0;
+          for (let l = 0; l < n; l++) sum += gi[k][l] * G1[l][i][j];
+          G[k][i][j] = G[k][j][i] = sum;
         }
       }
       return { u: u.slice(), g, gi, dg, G1, Gamma: G, det: ok ? det(g) : NaN, ok };
+    }
+
+    /** Gaussian curvature K = R_1212 / g of a 2D metric, without the bookkeeping of at() (hot loops). */
+    gaussK(u) {
+      if (this.n !== 2) return NaN;
+      const V = this._fill(u);
+      const r = this._f1(V), r2 = this._f2(V);
+      // packed: g00 g01 g11 | dg00/d0 dg00/d1 dg01/d0 dg01/d1 dg11/d0 dg11/d1 ; r2: per pair (00,01,11) x (00,01,11)
+      const g00 = r[0], g01 = r[1], g11 = r[2];
+      const D = g00 * g11 - g01 * g01;
+      if (!(Math.abs(D) > 0) || !Number.isFinite(D)) return NaN;
+      const d = (p, k) => r[3 + p * 2 + k]; // ∂_k g_pair
+      const dd = (p, k, l) => r2[p * 3 + (k === 0 ? (l === 0 ? 0 : 1) : (l === 0 ? 1 : 2))];
+      const pr = (i, j) => (i === j ? (i === 0 ? 0 : 2) : 1);
+      const gi = [[g11 / D, -g01 / D], [-g01 / D, g00 / D]];
+      const G1 = (l, i, j) => 0.5 * (d(pr(j, l), i) + d(pr(i, l), j) - d(pr(i, j), l));
+      const G = (k, i, j) => gi[k][0] * G1(0, i, j) + gi[k][1] * G1(1, i, j);
+      // ∂_m g^kl = -g^ka ∂_m g_ab g^bl ; ∂_m Γ^k_ij
+      const dgi = (m, k, l) => {
+        let sum = 0;
+        for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) sum += gi[k][a] * d(pr(a, b), m) * gi[b][l];
+        return -sum;
+      };
+      const dG = (k, i, j, m) => {
+        let sum = 0;
+        for (let l = 0; l < 2; l++) {
+          const dG1 = 0.5 * (dd(pr(j, l), i, m) + dd(pr(i, l), j, m) - dd(pr(i, j), l, m));
+          sum += dgi(m, k, l) * G1(l, i, j) + gi[k][l] * dG1;
+        }
+        return sum;
+      };
+      // R_0101 = g_0s R^s_101,  R^s_101 = ∂_0 Γ^s_11 − ∂_1 Γ^s_10 + Γ^m_11 Γ^s_m0 − Γ^m_10 Γ^s_m1
+      let R = 0;
+      for (let sI = 0; sI < 2; sI++) {
+        let v = dG(sI, 1, 1, 0) - dG(sI, 1, 0, 1);
+        for (let m = 0; m < 2; m++) v += G(m, 1, 1) * G(sI, m, 0) - G(m, 1, 0) * G(sI, m, 1);
+        R += (sI === 0 ? g00 : g01) * v;
+      }
+      return R / D;
     }
 
     /** Everything at u: gamma() plus ∂Γ, Riemann R^s_ijk, independent R_hijk, Ricci, scalar, Einstein, K
@@ -492,9 +543,10 @@
       for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
         for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) {
           const u = [a0 + ha * (i + 0.5 + 0.5 * gl[p]), b0 + hb * (j + 0.5 + 0.5 * gl[q])];
-          const r = this.at(u);
-          if (!r.ok) continue;
-          s += gw[p] * gw[q] * r.K * Math.sqrt(Math.abs(r.det)) * ha * hb / 4;
+          const K = this.gaussK(u);
+          if (!Number.isFinite(K)) continue;
+          const g = this._f1(this._fill(u));
+          s += gw[p] * gw[q] * K * Math.sqrt(Math.abs(g[0] * g[2] - g[1] * g[1])) * ha * hb / 4;
         }
       }
       return s;
@@ -524,6 +576,7 @@
     const dir = t1 >= t0 ? 1 : -1;
     const span = Math.abs(t1 - t0);
     const hmax = opts.hmax || span / 40;
+    const hmin = opts.hmin !== undefined ? opts.hmin : span * 1e-7;
     let h = Math.min(opts.h0 || span / 200, hmax) || 1e-3;
     let t = t0, y = y0.slice();
     const pts = [{ t, y: y.slice() }];
@@ -574,6 +627,8 @@
       }
       const fac = err > 0 ? 0.9 * Math.pow(err, -0.2) : 5;
       h = Math.min(hmax, h * Math.min(5, Math.max(0.2, fac)));
+      // the step collapses near a degenerate metric (cusp, horizon, chart singularity): stop there
+      if (h < hmin) return { pts, reason: 'stiff' };
     }
     return { pts, reason: 'done' };
   }

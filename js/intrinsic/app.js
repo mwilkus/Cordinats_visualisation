@@ -346,11 +346,11 @@
         else {
           const v = dirVector(fr, state.psi * DEG);
           if (state.geoMode === 'fan') {
-            R.fan = CV.geo.fan(sp, u, state.axes, Math.max(3, Math.round(state.fanN)), state.T, { sub: state.fast ? 1 : 6 });
+            R.fan = CV.geo.fan(sp, u, state.axes, Math.max(3, Math.round(state.fanN)), state.T, { sub: state.fast ? 1 : 6, fast: state.fast });
           } else {
             state.handleVec = v; state.handleDrag = true;
             const W = state.transport ? [dirVector(fr, (state.psi + state.chi) * DEG)] : [];
-            R.geo = CV.geo.geodesic(sp, u, v, state.T, W, { maxPts: state.fast ? 1500 : 4000 });
+            R.geo = CV.geo.geodesic(sp, u, v, state.T, W, { maxPts: state.fast ? 1500 : 4000, fast: state.fast, rtol: state.fast ? 1e-7 : 1e-9 });
           }
         }
       } else {
@@ -364,7 +364,7 @@
           }
         }
         state.handleVec = nv.v;
-        R.geo = CV.geo.geodesic(sp, u, nv.v, state.T, [], { maxPts: state.fast ? 4000 : 20000, rtol: state.fast ? 1e-7 : 1e-9 });
+        R.geo = CV.geo.geodesic(sp, u, nv.v, state.T, [], { maxPts: state.fast ? 4000 : 20000, rtol: state.fast ? 1e-6 : 1e-9, fast: state.fast });
         R.geoV = nv.v;
         if (state.display === 'polar') R.peri = CV.geo.periapsis(R.geo.pts, state.axes[0], state.axes[1]);
       }
@@ -374,7 +374,7 @@
       const fr = CV.geo.planeFrame(sp, u, [0, 1]);
       if (fr) {
         const W0 = dirVector(fr, state.chi * DEG);
-        R.loop = CV.geo.holonomy(sp, u, { type: state.loopType, ha: state.ha, hb: state.hb }, W0);
+        R.loop = CV.geo.holonomy(sp, u, { type: state.loopType, ha: state.ha, hb: state.hb }, W0, { fast: state.fast });
       } else R.loop = { error: 'the metric is not positive definite at P' };
     }
     state.results = R;
@@ -626,7 +626,7 @@
     if (R.geoError) html += block('Geodesic', '', '<p class="cap warn-line">' + R.geoError + '</p>');
     if (R.geo) {
       const g = R.geo, last = g.pts[g.pts.length - 1];
-      const reason = { done: 'reached the end of the parameter range', domain: 'stopped: left the coordinate domain or hit a singularity of the chart', steps: 'stopped: too many steps (shorten it)', stiff: 'stopped: step size collapsed' }[g.reason] || g.reason;
+      const reason = { done: 'reached the end of the parameter range', domain: 'stopped: left the coordinate domain or hit a singularity of the chart', steps: 'stopped: too many steps (shorten it)', stiff: 'stopped: the step size collapsed – the metric degenerates or the chart is singular there' }[g.reason] || g.reason;
       const rows = [['parameter range', plain(last.t, 5) + ' of ' + plain(state.T, 5)], ['end point', '(' + last.u.map(v => plain(v, 5)).join(', ') + ')'],
         ['g(u̇, u̇) start → end', plain(g.norm0, 8) + ' → ' + plain(g.norm1, 8)], ['steps', String(g.pts.length)]];
       const cyc = cyclicCoords(sp);

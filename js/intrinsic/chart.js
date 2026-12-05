@@ -69,7 +69,26 @@
     }
     toScreen(p) { return [this.cx + p[0] * this.k, this.cy - p[1] * this.k]; }
     toWorld(sx, sy) { return [(sx - this.cx) / this.k, (this.cy - sy) / this.k]; }
-    uToScreen(u, st) { const [a, b] = st.axes; return this.toScreen(this.toPlane(u[a], u[b], st)); }
+    /** Periodic coordinates are drawn in their fundamental interval [lo, hi). */
+    wrapAB(u, st) {
+      const sp = this.space;
+      return st.axes.map(i => {
+        const v = u[i];
+        if (!sp.coords[i].periodic) return v;
+        const [lo, hi] = sp.range(i), w = hi - lo;
+        return lo + ((((v - lo) % w) + w) % w);
+      });
+    }
+    /** Which copy of the fundamental interval u lies in (changes mark a seam). */
+    wrapIndex(u, st) {
+      const sp = this.space;
+      return st.axes.map(i => {
+        if (!sp.coords[i].periodic) return 0;
+        const [lo, hi] = sp.range(i);
+        return Math.floor((u[i] - lo) / (hi - lo));
+      }).join(',');
+    }
+    uToScreen(u, st) { const w = this.wrapAB(u, st); return this.toScreen(this.toPlane(w[0], w[1], st)); }
 
     resetView(st) {
       this.resize();
@@ -306,12 +325,17 @@
       const c = this.ctx;
       c.strokeStyle = color; c.lineWidth = width || 1; c.setLineDash(dash || []);
       c.beginPath();
-      let pen = false, prev = null;
+      let pen = false, prev = null, prevIdx = null;
+      const polar = this.polar(st);
       for (const u of pts) {
         const s = this.uToScreen(u, st);
         const ok = s.every(Number.isFinite) && Math.abs(s[0]) < 1e5 && Math.abs(s[1]) < 1e5;
-        // break the line at chart seams (periodic coordinates wrap in the polar display only)
-        if (!ok || (prev && Math.hypot(s[0] - prev[0], s[1] - prev[1]) > Math.max(this.w, this.h) * 0.5)) { pen = false; prev = ok ? s : null; if (!ok) continue; }
+        // break the line where it crosses the seam of a periodic coordinate (in the polar display the
+        // angle seam is invisible, so only a jump in the radius-like coordinate counts there)
+        const idx = this.wrapIndex(u, st);
+        const seam = prevIdx !== null && idx !== prevIdx && !(polar && idx.split(',')[0] === prevIdx.split(',')[0]);
+        prevIdx = idx;
+        if (!ok || seam || (prev && Math.hypot(s[0] - prev[0], s[1] - prev[1]) > Math.max(this.w, this.h) * 0.5)) { pen = false; prev = ok ? s : null; if (!ok) continue; }
         if (!pen) { c.moveTo(s[0], s[1]); pen = true; } else c.lineTo(s[0], s[1]);
         prev = s;
       }
@@ -346,7 +370,7 @@
           const lp = pts[Math.round(M * (this.polar(st) && fixT === 1 ? 0.86 : 0.02))];
           const s0 = this.uToScreen(lp, st);
           if (s0.every(Number.isFinite)) {
-            c.fillStyle = COL.tick; c.font = '10.5px ' + getComputedStyle(document.body).getPropertyValue('--mono');
+            c.fillStyle = COL.tick; c.font = '10.5px ' + this._fonts().mono;
             c.fillText(CV.fmtTick(v, step), s0[0] + 3, s0[1] - 3);
           }
         }
@@ -354,10 +378,18 @@
       lines(a, ra, rb, 0);
       lines(b, rb, ra, 1);
       // axis names
-      c.fillStyle = '#a3acc0'; c.font = '600 12px ' + getComputedStyle(document.body).getPropertyValue('--font');
+      c.fillStyle = '#a3acc0'; c.font = '600 12px ' + this._fonts().sans;
       const na = CV.uniName(sp.cnames[a]), nb = CV.uniName(sp.cnames[b]);
       c.fillText(this.polar(st) ? nb + ' ↺   ' + na + ' = radius' : na + ' →', this.w - 120, this.h - 12);
       if (!this.polar(st)) c.fillText(nb + ' ↑', 12, 18);
+    }
+
+    _fonts() {
+      if (!this._fontCache) {
+        const cs = getComputedStyle(document.body);
+        this._fontCache = { mono: cs.getPropertyValue('--mono') || 'monospace', sans: cs.getPropertyValue('--font') || 'sans-serif' };
+      }
+      return this._fontCache;
     }
 
     _drawTissot(st) {
@@ -413,10 +445,14 @@
     /** Arrow at screen point s along the coordinate vector W (only its (a, b) components). */
     _vecArrow(st, u, W, scale, color, dashed) {
       const [a, b] = st.axes;
-      const J = this.planeJac(u[a], u[b], st);
+      const wa = this.wrapAB(u, st);
+      const J = this.planeJac(wa[0], wa[1], st);
       const dp = [J[0][0] * W[a] + J[0][1] * W[b], J[1][0] * W[a] + J[1][1] * W[b]];
       const s0 = this.uToScreen(u, st);
       const v = [dp[0] * this.k * scale, -dp[1] * this.k * scale];
+      // near a degenerate metric (cusp, horizon) coordinate components blow up: cap the drawn length
+      const L = Math.hypot(v[0], v[1]), cap = 90;
+      if (L > cap) { v[0] *= cap / L; v[1] *= cap / L; }
       this._arrow(s0, v, color, dashed);
     }
     _arrow(s0, v, color, dashed) {
@@ -437,7 +473,8 @@
     /** Pixel scale so that the coordinate vector W at u is drawn `px` pixels long. */
     _scaleFor(st, u, W, px) {
       const [a, b] = st.axes;
-      const J = this.planeJac(u[a], u[b], st);
+      const wa = this.wrapAB(u, st);
+      const J = this.planeJac(wa[0], wa[1], st);
       const dp = [J[0][0] * W[a] + J[0][1] * W[b], J[1][0] * W[a] + J[1][1] * W[b]];
       const L = Math.hypot(dp[0], dp[1]) * this.k;
       return L > 0 ? px / L : 0;

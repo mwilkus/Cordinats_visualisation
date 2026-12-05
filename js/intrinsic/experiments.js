@@ -63,7 +63,7 @@
     const n0 = m.dot(u0, v0, v0);
     const res = m.geodesic(u0, v0, {
       T, W: W || [], maxPts: opts.maxPts || 6000, rtol: opts.rtol || 1e-9, atol: 1e-11,
-      hmax: opts.hmax || Math.abs(T) / 400, valid: u => space.inDomain(u)
+      hmax: opts.hmax || Math.abs(T) / (opts.fast ? 120 : 400), valid: u => space.inDomain(u)
     });
     const last = res.pts[res.pts.length - 1];
     const n1 = m.dot(last.u, last.v, last.v);
@@ -77,13 +77,15 @@
    */
   function fan(space, u0, axes, N, rho, opts) {
     const sub = (opts && opts.sub) || 8;
+    const fast = !!(opts && opts.fast);
+    const gOpts = fast ? { maxPts: 400, rtol: 1e-6, hmax: rho / 30 } : { maxPts: 1500, rtol: 1e-8, hmax: rho / 80 };
     const fr = planeFrame(space, u0, axes);
     if (!fr) return null;
     const geos = [];
     for (let k = 0; k < N; k++) {
       const psi = 2 * Math.PI * k / N;
       const v = fr[0].map((x, i) => Math.cos(psi) * x + Math.sin(psi) * fr[1][i]);
-      geos.push(geodesic(space, u0, v, rho, [], { maxPts: 1500, rtol: 1e-8, hmax: rho / 80 }));
+      geos.push(geodesic(space, u0, v, rho, [], gOpts));
     }
     const complete = geos.every(g => g.reason === 'done');
     let C = NaN;
@@ -121,8 +123,15 @@
    *       {type: 'circle'}       – the full u²-circle through u (u² periodic), u¹ fixed.
    * Returns {pts, angle (holonomy, rad, in (−π, π]), regions: [{label, value}] of ∫K dA}.
    */
-  function holonomy(space, u, loop, W0) {
+  function holonomy(space, u, loop, W0, opts) {
     const m = space.metric;
+    const fast = opts && opts.fast;
+    const iK = (a0, a1, b0, b1, N) => {
+      const key = [space.id, space.pvals.join(','), a0, a1, b0, b1, N].join('|');
+      space._iK = space._iK || new Map();
+      if (!space._iK.has(key)) { if (space._iK.size > 200) space._iK.clear(); space._iK.set(key, m.integrateK(a0, a1, b0, b1, N)); }
+      return space._iK.get(key);
+    };
     let curve, t1, regions = [];
     if (loop.type === 'circle') {
       if (!space.coords[1].periodic) return { error: space.cnames[1] + ' is not periodic: use a rectangle loop' };
@@ -131,8 +140,8 @@
       curve = t => ({ u: [ua, u[1] + t], du: [0, 1] });
       t1 = b1 - b0;
       const [lo, hi] = space.range(0);
-      if (Number.isFinite(lo)) regions.push({ label: space.cnames[0] + ' from ' + (+lo.toPrecision(4)) + ' to ' + (+ua.toPrecision(4)), value: m.integrateK(lo, ua, b0, b1, 40), sign: 1 });
-      if (Number.isFinite(hi)) regions.push({ label: space.cnames[0] + ' from ' + (+ua.toPrecision(4)) + ' to ' + (+hi.toPrecision(4)), value: m.integrateK(ua, hi, b0, b1, 40), sign: -1 });
+      if (Number.isFinite(lo)) regions.push({ label: space.cnames[0] + ' from ' + (+lo.toPrecision(4)) + ' to ' + (+ua.toPrecision(4)), value: iK(lo, ua, b0, b1, fast ? 10 : 40), sign: 1 });
+      if (Number.isFinite(hi)) regions.push({ label: space.cnames[0] + ' from ' + (+ua.toPrecision(4)) + ' to ' + (+hi.toPrecision(4)), value: iK(ua, hi, b0, b1, fast ? 10 : 40), sign: -1 });
     } else {
       const ha = loop.ha, hb = loop.hb;
       const c = [[u[0] - ha, u[1] - hb], [u[0] + ha, u[1] - hb], [u[0] + ha, u[1] + hb], [u[0] - ha, u[1] + hb]];
@@ -143,14 +152,14 @@
       };
       t1 = 4;
       for (const p of c) if (!space.inDomain(p) || !m.gamma(p).ok) return { error: 'the rectangle leaves the coordinate domain – make it smaller' };
-      regions.push({ label: 'inside the rectangle', value: m.integrateK(c[0][0], c[1][0], c[0][1], c[2][1], 24), sign: 1 });
+      regions.push({ label: 'inside the rectangle', value: iK(c[0][0], c[1][0], c[0][1], c[2][1], fast ? 8 : 24), sign: 1 });
     }
     // transport piecewise (corners are kinks: integrate each side separately)
     const pts = [];
     let W = [W0.slice()];
     const pieces = loop.type === 'circle' ? [[0, t1]] : [[0, 1], [1, 2], [2, 3], [3, 4]];
     for (const [a, b] of pieces) {
-      const r = m.transport(curve, a, b - 1e-12, W, { maxPts: 3000 });
+      const r = m.transport(curve, a, b - 1e-12, W, fast ? { maxPts: 3000, rtol: 1e-7, atol: 1e-9 } : { maxPts: 3000 });
       if (r.reason !== 'done') return { error: 'transport stopped (' + r.reason + ')' };
       r.pts.forEach(p => pts.push(p));
       W = [r.pts[r.pts.length - 1].W[0]];
