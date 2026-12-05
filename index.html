@@ -18,6 +18,7 @@
       <div>
         <h1>Curvilinear Coordinates Lab</h1>
         <p class="sub">Covariant &amp; contravariant bases, metrics, Christoffel symbols</p>
+        <a class="page-link" href="intrinsic.html" title="Geometry from a metric alone: curvature, geodesics, parallel transport, relativity">Intrinsic geometry →</a>
       </div>
     </header>
 
@@ -73,6 +74,18 @@
         <div class="card-h"><h2 id="surf-title">Coordinate surfaces</h2></div>
         <p class="hint" id="surf-hint">One coordinate held constant – toggle each family and set its constant.</p>
         <div id="surf-rows"></div>
+        <div id="surf-geo">
+          <div class="field-row">
+            <span class="lbl">Colour by</span>
+            <div class="seg tiny-seg" id="seg-scolor">
+              <button type="button" data-v="family" class="on" title="One colour per coordinate family">Family</button>
+              <button type="button" data-v="K" title="Gaussian curvature K = κ₁κ₂ of each surface">Gauss K</button>
+              <button type="button" data-v="H" title="Mean curvature H = ½(κ₁+κ₂) of each surface (sign follows the normal E_i × E_j)">Mean H</button>
+            </div>
+          </div>
+          <label class="toggle"><input type="checkbox" id="t-princ"><span class="track"></span><span>Normal &amp; principal directions at P</span></label>
+          <p class="hint">For the surface chosen in the <b>Surface</b> tab (right panel): its unit normal <b>N</b> and the directions of the principal curvatures κ₁ ≥ κ₂.</p>
+        </div>
       </section>
 
       <!-- Point -->
@@ -216,6 +229,7 @@
         <button data-tab="metric" class="on">Metric</button>
         <button data-tab="jacobian">Jacobian · ds²</button>
         <button data-tab="christoffel">Christoffel</button>
+        <button data-tab="surface" id="tab-surface" title="Curvature of the coordinate surface through P (3D systems)">Surface</button>
         <button data-tab="vectors">Vectors</button>
         <button data-tab="field">Field</button>
       </div>
@@ -308,6 +322,7 @@
 <script src="js/lab/systems.js"></script>
 <script src="js/lab/engine.js"></script>
 <script src="js/lab/field.js"></script>
+<script src="js/lab/surface.js"></script>
 <script src="js/lab/view3d.js"></script>
 <script src="js/lab/view2d.js"></script>
 <script src="js/lab/editor.js"></script>

@@ -35,6 +35,8 @@
       arrows: true, streams: false, color: true, sample: 'surf', lenMode: 'sqrt',
       density: 18, density2: 18, density3: 11, scale: 1, heat: 'none'
     },
+    // surface geometry: family shown in the Surface tab, surface colouring, principal directions
+    surfK: 0, surfColor: 'family', showPrincipal: false,
     mode: 'alg', tab: 'metric'
   };
 
@@ -124,6 +126,10 @@
       ? 'Drag <b>P</b> to slide it along a surface · double-click a surface to move P there · drag to orbit · right-drag to pan · scroll to zoom'
       : 'Drag <b>P</b> or the tip of <b>V</b> · double-click to place P · drag to pan · scroll to zoom';
     $('custom-actions').classList.toggle('hidden', defs.get(id).group !== 'custom');
+    $('tab-surface').classList.toggle('hidden', !is3);
+    $('surf-geo').classList.toggle('hidden', !is3);
+    if (!is3 && state.tab === 'surface') selectTab('metric');
+    if (is3 && !state.surfOn[state.surfK]) state.surfK = Math.max(0, state.surfOn.indexOf(true));
     refreshAll();
   }
 
@@ -592,7 +598,29 @@
     buildFieldCard();
   }
 
+  let lastFieldInfo = null, lastCurvInfo = null;
+  function onCurvInfo(list) { lastCurvInfo = list; renderFieldLegend(lastFieldInfo); }
+  function curvLegendParts() {
+    const out = [];
+    if (!lastCurvInfo || state.surfColor === 'family' || !state.sys || state.sys.n !== 3) return out;
+    const p3 = v => plain(v, 3);
+    lastCurvInfo.forEach(ci => {
+      if (!ci) return;
+      const nm = CV.symTex(state.sys.cnames[ci.i]);
+      const what = ci.mode === 'K' ? 'K' : 'H';
+      const head = '<span style="color:' + CV.COLORS[ci.i] + '">●</span> ' + texStr(what) + ' on ' + texStr(nm + '=\\text{const}');
+      if (!(ci.scale > 0)) {
+        out.push('<div class="lg"><div class="lg-t">' + head + '</div><div class="ticks"><span>' + what + ' = 0 on the visible part</span></div></div>');
+      } else {
+        out.push('<div class="lg"><div class="lg-t">' + head + '</div><div class="bar" style="background:' + CV.curvCSS() + '"></div>' +
+          '<div class="ticks"><span>≤ −' + p3(ci.scale) + '</span><span>0</span><span>≥ ' + p3(ci.scale) + '</span></div></div>');
+      }
+    });
+    return out;
+  }
+
   function renderFieldLegend(info) {
+    lastFieldInfo = info;
     const L = $('field-legend');
     const F = state.F;
     const parts = [];
@@ -614,6 +642,7 @@
       }
     }
     if (info && info.fallback) parts.push('<div class="lg"><div class="ticks"><span>No active coordinate surface – arrows on the 3D lattice</span></div></div>');
+    parts.push(...curvLegendParts());
     L.innerHTML = parts.join('');
     L.classList.toggle('hidden', !parts.length);
   }
@@ -694,7 +723,7 @@
     if (p.panel && fieldExact) {
       if (fieldPaintUsesP) { clearTimeout(panelTimer); panelTimer = setTimeout(() => { lastPanel = performance.now(); renderPanel(); }, 300); }
     } else
-    if (p.panel && (state.mode === 'num' || state.tab === 'vectors' || state.tab === 'field')) {
+    if (p.panel && (state.mode === 'num' || state.tab === 'vectors' || state.tab === 'field' || state.tab === 'surface')) {
       clearTimeout(panelTimer);
       if (now - lastPanel > 120) { lastPanel = now; renderPanel(); } else panelTimer = setTimeout(() => { lastPanel = performance.now(); renderPanel(); }, 130);
     }
@@ -897,10 +926,17 @@
     fitMath(body);
   }
 
+  function selectTab(tab) {
+    state.tab = tab;
+    $('tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
+    renderPanel();
+  }
+
   async function renderPanel() {
     const token = ++panelToken;
     const sys = state.sys;
     if (state.tab === 'field') return renderFieldPanel(token);
+    if (state.tab === 'surface') return renderSurfacePanel(token);
     const body = $('tensor-body');
     const n = sys.n;
     const f = sys.frame(state.point);
@@ -1071,6 +1107,144 @@
     fitMath(body);
   }
 
+  /* ------------------------------------------------------------ Surface tab */
+  async function renderSurfacePanel(token) {
+    const body = $('tensor-body');
+    const sys = state.sys;
+    if (sys.n !== 3) { body.innerHTML = ''; return; }
+    const k = state.surfK;
+    const [i, j] = CV.surfOthers(k);
+    const ct = sys.cnames.map(CV.symTex);
+    const alg = state.mode === 'alg';
+    const u = state.point;
+    const s = CV.surfaceAt(sys, u, k);
+    let sym = null;
+    if (alg) {
+      const S = sys._surfSym || {};
+      if (!S[k] || !S[k].__done) {
+        showProgress(true, 0, 'Computing surface geometry…');
+        if (!body.dataset.sys || body.dataset.sys !== sys.id + ':surf' + k) body.innerHTML = '';
+      }
+      try {
+        sym = await CV.surfaceSym(sys, k, fr => { if (token === panelToken) showProgress(true, fr, 'Computing surface geometry…'); });
+        sys._surfSym[k].__done = true;
+      } catch (e) {
+        console.error(e);
+        if (token !== panelToken) return;
+        showProgress(false);
+        body.innerHTML = block('Symbolic computation failed', 'Switch to Numeric mode to see the values.', '<code>' + (e.message || e) + '</code>', 'err');
+        return;
+      }
+      if (token !== panelToken) return;
+    }
+    showProgress(false);
+    body.dataset.sys = sys.id + ':surf' + k;
+    const al = ct[i], be = ct[j];
+    const pair = '(' + al + ',\\,' + be + ')';
+    const numMat = M => matTeX(M.map(r => r.map(v => fmt(Math.abs(v) < 1e-13 ? 0 : v))));
+    const vecT = a => '\\left(' + a.join(',\\;') + '\\right)';
+    const form = (M, isSym, name) => {
+      const du = ['d' + al, 'd' + be];
+      const t = [];
+      for (let p = 0; p < 2; p++) for (let q = p; q < 2; q++) {
+        let c;
+        if (isSym) {
+          const nd = M[p][q];
+          if (CV.isZeroNode(nd)) continue;
+          const st = CV.tex(nd);
+          const one = nd.type === 'ConstantNode' && nd.value === 1;
+          const needPar = /[+-]/.test(st.replace(/^-/, '')) && !/^\\frac/.test(st);
+          c = (p !== q ? '2' : '') + (one ? '' : (needPar ? '\\left(' + st + '\\right)' : st));
+        } else {
+          const v = M[p][q] * (p === q ? 1 : 2);
+          if (Math.abs(v) < 1e-13) continue;
+          c = fmt(v);
+        }
+        t.push(c + '\\,' + (p === q ? '(' + du[p] + ')^2' : du[0] + '\\,' + du[1]));
+      }
+      return name + ' = ' + (t.length ? t.join(' + ').replace(/\+ -/g, '- ') : '0');
+    };
+    let html = '';
+    // family picker
+    html += '<div class="surf-pick">' + [0, 1, 2].map(q => '<button type="button" data-surfk="' + q + '" class="' + (q === k ? 'on' : '') + '" style="' + (q === k ? '' : '') + '">' +
+      '<span class="dot" style="color:' + CV.COLORS[q] + '"></span>' + texStr(ct[q] + ' = \\text{const}') + '</button>').join('') + '</div>';
+    const cval = plain(u[k], 4);
+    const mapTex = sys.X.map(x => CV.tex(x));
+    html += block('Surface ' + texStr(ct[k] + ' = ' + cval) + ' through P',
+      (sys.coords[k].surf ? sys.coords[k].surf + '. ' : '') + 'Parametrised by the two other coordinates ' + texStr(pair) + ' – the surface curves are the coordinate curves along them. ' +
+      (alg ? 'Exact expressions keep ' + texStr(ct[k]) + ' as a symbol.' : 'Values at P.'),
+      texStr('\\mathbf r(' + al + ',' + be + ') = ' + vecT(mapTex), true) +
+      (s.ok ? '<div class="chips"><span class="badge ref">' + s.type + ' point</span></div>' : ''));
+    if (!s.ok && !alg) {
+      html += block('Singular point', 'The surface has no tangent plane at P (E_α × E_β = 0). Move P.', '', 'err');
+      body.innerHTML = html; fitMath(body); return;
+    }
+    // first form
+    const aTex = alg ? matTeX(sym.a.map(r => r.map(symTeX))) : numMat(s.a);
+    html += block('First fundamental form', 'a<sub>αβ</sub> = E<sub>α</sub>·E<sub>β</sub> – the metric induced on the surface (a sub-block of g<sub>ij</sub>). It measures lengths and angles <i>on</i> the surface.',
+      texStr('a_{\\alpha\\beta} = ' + aTex, true) + texStr(form(alg ? sym.a : s.a, alg, 'I'), true) +
+      texStr('a = \\det(a_{\\alpha\\beta}) = ' + (alg ? symTeX(sym.detA) : fmt(s.A)), true));
+    // normal
+    const nTex = alg ? vecT(sym.N.map(symTeX)) : vecT(s.N.map(v => fmt(v)));
+    html += block('Unit normal', 'N = (E<sub>α</sub> × E<sub>β</sub>)/|E<sub>α</sub> × E<sub>β</sub>| = (E<sub>α</sub> × E<sub>β</sub>)/√a. Its orientation fixes the sign of b<sub>αβ</sub> and H (not of K).',
+      texStr('\\mathbf N = ' + nTex, true));
+    // second form
+    const bTex = alg ? matTeX(sym.b.map(r => r.map(symTeX))) : numMat(s.b);
+    html += block('Second fundamental form', 'b<sub>αβ</sub> = N · ∂²r/∂u<sup>α</sup>∂u<sup>β</sup> – how fast the surface bends away from its tangent plane.',
+      texStr('b_{\\alpha\\beta} = ' + bTex, true) + texStr(form(alg ? sym.b : s.b, alg, 'II'), true));
+    // curvatures
+    let cur = '';
+    if (alg) {
+      cur += texStr('K = \\frac{b}{a} = \\frac{b_{11}b_{22}-b_{12}^2}{a} = ' + symTeX(sym.K), true);
+      cur += texStr('H = \\tfrac12\\,a^{\\alpha\\beta}b_{\\alpha\\beta} = ' + symTeX(sym.H), true);
+      cur += '<p class="cap">At P: ' + texStr('K = ' + fmt(s.K) + ',\\; H = ' + fmt(s.H) + ',\\; \\kappa_1 = ' + fmt(s.k1) + ',\\; \\kappa_2 = ' + fmt(s.k2)) + '</p>';
+    } else {
+      cur += texStr('b^{\\alpha}{}_{\\beta} = a^{\\alpha\\gamma}b_{\\gamma\\beta} = ' + numMat(s.S), true);
+      cur += texStr('K = \\kappa_1\\kappa_2 = \\frac{b}{a} = ' + fmt(s.K) + ',\\qquad H = \\tfrac12(\\kappa_1+\\kappa_2) = ' + fmt(s.H), true);
+      cur += texStr('\\kappa_{1,2} = H \\pm \\sqrt{H^2-K}:\\quad \\kappa_1 = ' + fmt(s.k1) + ',\\; \\kappa_2 = ' + fmt(s.k2), true);
+      const dd = d => vecT(d.map(v => fmt(v, 3)));
+      cur += texStr('\\text{directions } (d' + al + ':d' + be + '):\\; ' + dd(s.d1) + ',\\; ' + dd(s.d2) + (s.umbilic ? '\\;\\text{(umbilic: every direction)}' : ''), true);
+      cur += texStr('\\kappa_{(n)}(\\psi) = \\kappa_1\\cos^2\\psi + \\kappa_2\\sin^2\\psi\\quad\\text{(Euler)}', true);
+    }
+    html += block('Normal and principal curvatures', 'The shape operator b<sup>α</sup><sub>β</sub> has eigenvalues κ₁ ≥ κ₂ (principal curvatures) with a-orthogonal eigen-directions; along a tangent direction at angle ψ from the κ₁ direction the normal curvature follows Euler’s formula. Turn on “Normal &amp; principal directions” and “Colour by” in the left panel to see them in 3D.', cur);
+    // Gauss / Weingarten
+    let gw = '';
+    for (let g = 0; g < 2; g++) {
+      const M = alg ? sym.Gamma[g].map(r => r.map(symTeX)) : s.Gamma[g].map(r => r.map(v => fmt(Math.abs(v) < 1e-13 ? 0 : v)));
+      gw += texStr('\\Gamma^{' + [al, be][g] + '}_{\\alpha\\beta} = ' + matTeX(M), true);
+    }
+    if (!alg && s.weingarten) {
+      const res = Math.max(...s.weingarten.flat().map(Math.abs));
+      gw += '<p class="cap ' + (res < 1e-5 ? 'ok-line' : 'warn-line') + '">Weingarten check at P: max |∂N/∂u<sup>α</sup> + b<sup>β</sup><sub>α</sub>E<sub>β</sub>| = ' + plain(res, 2) + ' (finite differences)</p>';
+    }
+    html += block('Equations of Gauss and Weingarten', 'Gauss: ∂²r/∂u<sup>α</sup>∂u<sup>β</sup> = Γ<sup>γ</sup><sub>αβ</sub>E<sub>γ</sub> + b<sub>αβ</sub>N – the tangential part gives the surface Christoffel symbols (of a<sub>αβ</sub>), the normal part gives b<sub>αβ</sub>. Weingarten: ∂N/∂u<sup>α</sup> = −b<sup>β</sup><sub>α</sub>E<sub>β</sub>.', gw);
+    if (!alg) {
+      const relMax = Math.max(...s.rel.flat().map(Math.abs));
+      let cz = texStr('c_{\\alpha\\beta} - 2H\\,b_{\\alpha\\beta} + K\\,a_{\\alpha\\beta} = ' + numMat(s.rel), true);
+      cz += '<p class="cap ' + (relMax < 1e-8 ? 'ok-line' : 'warn-line') + '">third form c<sub>αβ</sub> = a<sup>γδ</sup>b<sub>αγ</sub>b<sub>βδ</sub>, relation (1.5.108)</p>';
+      if (s.codazzi) {
+        cz += texStr('b_{11,2} - b_{12,1} = ' + fmt(s.codazzi[0], 2) + ',\\qquad b_{22,1} - b_{21,2} = ' + fmt(s.codazzi[1], 2), true);
+        const cm = Math.max(...s.codazzi.map(Math.abs));
+        cz += '<p class="cap ' + (cm < 1e-4 ? 'ok-line' : 'warn-line') + '">Codazzi equations b<sub>αβ,γ</sub> = b<sub>αγ,β</sub> (covariant derivatives with the surface Γ; finite differences, so ≈ 0 up to ~1e-6).</p>';
+      }
+      html += block('Third form and Codazzi equations', '', cz);
+    }
+    // Theorema Egregium
+    let te = '';
+    if (alg) {
+      te += texStr('R_{' + al + be + al + be + '} = ' + symTeX(sym.R1212), true);
+      te += texStr('K = \\frac{R_{1212}}{a} = ' + symTeX(sym.Kint), true);
+    }
+    const diff = Math.abs(s.K - s.Kint);
+    te += texStr('\\text{at P:}\\quad \\underbrace{' + fmt(s.K, 6) + '}_{K=b/a\\ \\text{(uses } \\mathbf N)}\\quad\\text{vs}\\quad\\underbrace{' + fmt(s.Kint, 6) + '}_{K=R_{1212}/a\\ \\text{(}a_{\\alpha\\beta}\\text{ only)}}', true);
+    te += '<p class="cap ' + (diff < 1e-6 * Math.max(1, Math.abs(s.K)) ? 'ok-line' : 'warn-line') + '">difference ' + plain(diff, 2) + '</p>';
+    te += '<div class="btn-row"><button type="button" class="btn sm" data-act="to-intrinsic">Open this surface in the Intrinsic view →</button></div>';
+    html += block('Theorema Egregium', 'Gauss’s “remarkable theorem” (1.5.110): K computed from the bending (b<sub>αβ</sub>, needs the embedding) equals K computed from the Riemann–Christoffel tensor of a<sub>αβ</sub> alone. The Intrinsic view continues from here with only a<sub>αβ</sub>: geodesics, parallel transport and holonomy.', te);
+    if (token !== panelToken) return;
+    body.innerHTML = html;
+    fitMath(body);
+  }
+
   /** Shrink very wide formulas (down to 70%) so most matrices fit without scrolling. */
   function fitMath(root) {
     root.querySelectorAll('.tblock .math').forEach(m => {
@@ -1150,11 +1324,18 @@
     });
     $('tabs').addEventListener('click', e => {
       const b = e.target.closest('button[data-tab]');
-      if (!b) return;
-      state.tab = b.dataset.tab;
-      $('tabs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      renderPanel();
+      if (b) selectTab(b.dataset.tab);
     });
+
+    // surface geometry
+    $('seg-scolor').addEventListener('click', e => {
+      const b = e.target.closest('button[data-v]');
+      if (!b) return;
+      $('seg-scolor').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      state.surfColor = b.dataset.v;
+      if (state.sys.n === 3) for (let i = 0; i < 3; i++) view3d.updateSurface(state, i);
+    });
+    bindToggle('t-princ', v => { state.showPrincipal = v; invalidate({ frame: true }); });
 
     $('btn-toggle-left').addEventListener('click', () => { $('app').classList.toggle('no-left'); });
     $('btn-toggle-right').addEventListener('click', () => { $('app').classList.toggle('no-right'); });
@@ -1274,6 +1455,18 @@
     $('tensor-body').addEventListener('click', e => {
       const b = e.target.closest('button');
       if (!b) return;
+      if (b.dataset.surfk !== undefined) {
+        state.surfK = +b.dataset.surfk;
+        invalidate({ frame: true });
+        renderPanel();
+        return;
+      }
+      if (b.dataset.act === 'to-intrinsic') {
+        const def = CV.surfaceExport(state.sys, state.surfK, state.point);
+        CV.store.set('coordlab.intrinsic.import', JSON.stringify(def));
+        window.open('intrinsic.html#import', '_blank');
+        return;
+      }
       if (b.dataset.act === 'field-sym' && F.field) {
         F.field.symbolic(); // starts the job; the panel shows its progress
         renderPanel();
@@ -1311,7 +1504,7 @@
       getState: () => state, onDragPoint, onDragVector,
       onZoom, onPan: () => scheduleVis(), onViewChanged: () => scheduleVis(0),
       onDragEnd: afterPointMove,
-      onFieldInfo: renderFieldLegend
+      onFieldInfo: renderFieldLegend, onCurvInfo
     };
     view3d = new CV.View3D($('view3d'), $('labels'), cb);
     view2d = new CV.View2D($('view2d'), cb);

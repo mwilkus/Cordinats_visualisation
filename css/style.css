@@ -336,3 +336,18 @@ dialog form { display: flex; flex-direction: column; max-height: 92vh; }
 .tblock .chip-ok { color: #7ee2b8; border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.07); }
 .tblock .chip-warn { color: #fcd34d; border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.07); }
 .tblock .sym-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* ---------------------------------------------- differential geometry additions */
+.page-link { display: inline-block; margin-top: 4px; font-size: 11.5px; color: var(--accent-2); text-decoration: none; }
+.page-link:hover { text-decoration: underline; }
+#surf-geo { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+#surf-geo .hint { margin-top: 4px; }
+.surf-pick { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 10px; }
+.surf-pick button { border: 1px solid var(--line-2); background: #0f131c; color: var(--muted); border-radius: 9px; padding: 5px 10px; cursor: pointer; font-size: 12.5px; }
+.surf-pick button.on { color: var(--text); border-color: var(--accent); background: rgba(139,124,255,.12); }
+.surf-pick button .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: currentColor; }
+.tblock .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+.tblock .kv .v { font-family: var(--mono); font-size: 12.5px; }
+.tblock .ok-line { color: #7ee2b8; }
+.tblock .warn-line { color: #fcd34d; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }

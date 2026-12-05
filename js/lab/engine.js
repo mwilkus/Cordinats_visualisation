@@ -306,6 +306,25 @@
       return J;
     }
 
+    /** Second derivatives H[a][i][j] = d^2 x^a / du^i du^j (symmetric in i, j). */
+    hessian(u) {
+      const n = this.n;
+      const d = this._diff(this._fill(u));
+      const off = n * n;
+      const H = [];
+      for (let a = 0; a < n; a++) {
+        H.push([]);
+        for (let i = 0; i < n; i++) {
+          H[a].push([]);
+          for (let j = 0; j < n; j++) H[a][i].push(j >= i ? d[off + a * n * n + i * n + j] : d[off + a * n * n + j * n + i]);
+        }
+      }
+      return H;
+    }
+
+    /** Raw packed derivatives [J (row-major), second derivatives] - for hot loops. */
+    rawDiff(u) { return this._diff(this._fill(u)); }
+
     /** Full local frame at coordinates u. */
     frame(u) {
       const n = this.n;

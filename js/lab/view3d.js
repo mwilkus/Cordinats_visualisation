@@ -203,6 +203,10 @@
       this.vCon = [0, 1, 2].map(i => new Arrow3(CV.COLORS[i], false, { thin: 0.6 }));
       this.vCo = [0, 1, 2].map(i => new Arrow3(CV.COLORS_CON[i], true, { thin: 0.6 }));
       this.vPhy = [0, 1, 2].map(i => new Arrow3(CV.COLORS_PHY[i], false, { thin: 0.45 }));
+      // surface geometry at P: unit normal and principal directions
+      this.nArrow = new Arrow3('#e5e7eb', true, { thin: 0.8 });
+      this.kArrows = [new Arrow3(CV.PRINC_COLORS[0], false, { thin: 0.8 }), new Arrow3(CV.PRINC_COLORS[1], false, { thin: 0.8 })];
+      [this.nArrow, ...this.kArrows].forEach(a => this.root.add(a.group));
       [...this.covArrows, ...this.conArrows, ...this.phyArrows, this.vArrow, ...this.vCon, ...this.vCo, ...this.vPhy]
         .forEach(a => this.root.add(a.group));
 
@@ -473,7 +477,10 @@
       this.phyLabels = names.map((n, i) => this.labels.add('\\hat{\\mathbf{e}}_{(' + n + ')}', CV.COLORS_PHY[i]));
       this.pLabel = this.labels.add('P', '#ffffff');
       this.vLabel = this.labels.add('\\mathbf{V}', CV.VEC_COLOR);
-      this.sysLabels = [...this.covLabels, ...this.conLabels, ...this.phyLabels, this.pLabel, this.vLabel];
+      this.nLabel = this.labels.add('\\mathbf{N}', '#e5e7eb');
+      this.kLabels = [this.labels.add('\\kappa_1', CV.PRINC_COLORS[0]), this.labels.add('\\kappa_2', CV.PRINC_COLORS[1])];
+      this.sysLabels = [...this.covLabels, ...this.conLabels, ...this.phyLabels, this.pLabel, this.vLabel, this.nLabel, ...this.kLabels];
+      this.curvInfo = [null, null, null];
       this.showAxes = state.showAxes;
       this._fcache = {};
       this._clearStreams();
@@ -648,7 +655,10 @@
       if (!sys || sys.n !== 3) return;
       const old = this.surfGroups[i];
       if (old) { this.root.remove(old); this._dispose(old); this.surfGroups[i] = null; }
-      if (!state.surfOn[i]) return;
+      if (!state.surfOn[i]) {
+        if (this.curvInfo) { this.curvInfo[i] = null; if (this.cb.onCurvInfo) this.cb.onCurvInfo(this.curvInfo); }
+        return;
+      }
       const c = state.consts[i];
       const [j, k] = [0, 1, 2].filter(t => t !== i);
       const [aj, bj] = state.vis[j], [ak, bk] = state.vis[k];
@@ -706,8 +716,44 @@
       geo.setIndex(index);
       geo.computeVertexNormals();
       const col = new THREE.Color(CV.COLORS[i]);
+      // optional colouring by the Gaussian or mean curvature of the surface
+      const cmode = state.surfColor;
+      let vcol = false;
+      this.curvInfo = this.curvInfo || [null, null, null];
+      this.curvInfo[i] = null;
+      if (cmode === 'K' || cmode === 'H') {
+        const vals = new Float32Array((Nj + 1) * W);
+        const inBox = [];
+        const uu = [0, 0, 0];
+        uu[i] = c;
+        for (let id = 0; id < vals.length; id++) {
+          if (!valid[id]) { vals[id] = NaN; continue; }
+          uu[j] = prm[id * 2]; uu[k] = prm[id * 2 + 1];
+          const v = CV.surfaceCurvFast(sys, uu, i)[cmode];
+          vals[id] = v;
+          if (Number.isFinite(v) && Math.abs(pos[id * 3] - C.x) < R && Math.abs(pos[id * 3 + 1] - C.y) < R && Math.abs(pos[id * 3 + 2] - C.z) < R) inBox.push(Math.abs(v));
+        }
+        let sc = CV.quantile(inBox, 0.95);
+        if (!(sc > 0)) sc = CV.quantile(Array.from(vals).map(Math.abs), 0.95);
+        const zero = !(sc > 1e-12);
+        const colors = new Float32Array(vals.length * 3);
+        for (let id = 0; id < vals.length; id++) {
+          const rgb = CV.curvRGB(zero ? 0 : vals[id] / sc);
+          colors[id * 3] = rgb[0] / 255; colors[id * 3 + 1] = rgb[1] / 255; colors[id * 3 + 2] = rgb[2] / 255;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        vcol = true;
+        let lo = Infinity, hi = -Infinity;
+        inBox.length && vals.forEach((v, id) => {
+          if (!Number.isFinite(v) || !(Math.abs(pos[id * 3] - C.x) < R && Math.abs(pos[id * 3 + 1] - C.y) < R && Math.abs(pos[id * 3 + 2] - C.z) < R)) return;
+          lo = Math.min(lo, v); hi = Math.max(hi, v);
+        });
+        this.curvInfo[i] = { i, mode: cmode, scale: zero ? 0 : sc, lo, hi };
+      }
+      if (this.cb.onCurvInfo) this.cb.onCurvInfo(this.curvInfo);
       const mat = new THREE.MeshPhongMaterial({
-        color: col, emissive: col.clone().multiplyScalar(0.18), specular: 0x333333, shininess: 30,
+        color: vcol ? 0xffffff : col, vertexColors: vcol,
+        emissive: vcol ? new THREE.Color(0x202020) : col.clone().multiplyScalar(0.18), specular: 0x333333, shininess: 30,
         transparent: true, opacity: state.opacity, side: THREE.DoubleSide, depthWrite: false,
         clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
       });
@@ -823,6 +869,27 @@
       }
       this._buildCurves(state, u);
       this._updateVector(state, f, P);
+      this._updatePrincipal(state, u, P);
+    }
+
+    /** Unit normal N and principal directions of the surface u^k = const through P. */
+    _updatePrincipal(state, u, P) {
+      const hide = () => {
+        [this.nArrow, ...this.kArrows].forEach(a => a.hide());
+        if (this.nLabel) { this.nLabel.on = false; this.kLabels.forEach(l => { l.on = false; }); }
+      };
+      if (!state.showPrincipal || !this.sys || this.sys.n !== 3) { hide(); return; }
+      const s = CV.surfaceAt(this.sys, u, state.surfK);
+      if (!s.ok) { hide(); return; }
+      const S = this.size, L = state.vecScale * 1.15;
+      const put = (arrow, lbl, d, side) => {
+        const v = V3(d[0], d[1], d[2]).multiplyScalar(L);
+        arrow.set(P, v, S * 0.85);
+        lbl.on = state.labels; lbl.pos.copy(arrow.tip); lbl.dir = v.clone().setLength(S); lbl.side = side;
+      };
+      put(this.nArrow, this.nLabel, s.N, 0);
+      put(this.kArrows[0], this.kLabels[0], s.D1, 1);
+      put(this.kArrows[1], this.kLabels[1], s.D2, -1);
     }
 
     _updateVector(state, f, P) {

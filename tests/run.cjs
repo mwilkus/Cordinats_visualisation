@@ -1,7 +1,7 @@
 // Unit tests for the shared tensor core (and the lab's engine/surface helpers).
 // Run:  node tests/run.cjs
 const load = require('./load.cjs');
-const CV = load(['lab/systems.js', 'lab/engine.js']);
+const CV = load(['lab/systems.js', 'lab/engine.js', 'lab/surface.js']);
 const math = CV.math || globalThis.math;
 let failed = 0, passed = 0;
 const near = (a, b, tol, msg) => {
@@ -124,6 +124,46 @@ test('holonomy around a latitude circle = 2 pi (1 - cos theta0) = integral of K 
     const sys = new CV.CoordSystem(def);
     const ch = await sys.symbolic('christoffel');
     check(ch.Gamma[0][1][1].toString().replace(/\s/g, '') === '-rho', 'Gamma^rho_thetatheta = -rho, got ' + ch.Gamma[0][1][1]);
+  });
+  test('coordinate surfaces: K, H, Codazzi, Weingarten, Theorema Egregium', async () => {
+    const sys = id => new CV.CoordSystem(CV.BUILTIN_SYSTEMS.find(d => d.id === id));
+    const sph = sys('spherical');
+    const s = CV.surfaceAt(sph, [1.8, 0.9, 0.7], 0);
+    near(s.K, 1 / 1.8 ** 2, 1e-9, 'sphere K');
+    near(Math.abs(s.H), 1 / 1.8, 1e-9, 'sphere |H|');
+    check(s.umbilic, 'sphere is umbilic');
+    near(s.Kint, s.K, 1e-7, 'sphere K intrinsic');
+    s.weingarten.forEach(w => w.forEach(v => near(v, 0, 1e-5, 'Weingarten sphere')));
+    s.codazzi.forEach(v => near(v, 0, 1e-5, 'Codazzi sphere'));
+    s.rel.forEach(r => r.forEach(v => near(v, 0, 1e-9, 'c - 2Hb + Ka = 0')));
+    const cyl = CV.surfaceAt(sys('cylindrical'), [1.6, 0.8, 0.6], 0);
+    near(cyl.K, 0, 1e-9, 'cylinder K');
+    near(Math.abs(cyl.H), 1 / 3.2, 1e-9, 'cylinder |H|');
+    check(cyl.type === 'parabolic', 'cylinder parabolic: ' + cyl.type);
+    const cone = CV.surfaceAt(sph, [1.8, 0.9, 0.7], 1);
+    near(cone.K, 0, 1e-9, 'cone K');
+    near(cone.Kint, 0, 1e-7, 'cone K intrinsic');
+    const tor = sys('toroidal');
+    for (const u of [[1.1, 0.9, 0.8], [2.6, 0.5, 0.2], [-0.4, 1.4, 3]]) {
+      const t = CV.surfaceAt(tor, u, 1); // v = const: tori
+      near(t.Kint, t.K, 1e-6, 'torus egregium at ' + u);
+      t.codazzi.forEach(v => near(v, 0, 1e-4, 'Codazzi torus'));
+      const ff = CV.surfaceCurvFast(tor, u, 1);
+      near(ff.K, t.K, 1e-9, 'fast K'); near(ff.H, t.H, 1e-9, 'fast H');
+    }
+    const hel = CV.surfaceAt(sys('helical'), [1.2, 0.6, 0.5], 1); // helicoid: minimal surface
+    near(hel.H, 0, 1e-9, 'helicoid H = 0');
+    check(hel.K < 0, 'helicoid K < 0');
+    near(hel.Kint, hel.K, 1e-6, 'helicoid egregium');
+  });
+  test('symbolic surface: sphere rho = const', async () => {
+    const sph = new CV.CoordSystem(CV.BUILTIN_SYSTEMS.find(d => d.id === 'spherical'));
+    const r = await CV.surfaceSym(sph, 0);
+    const vals = [1.7, 0.6, 0.4];
+    const ev = nd => CV.compileNode(nd, sph.names)(vals);
+    near(ev(r.K), 1 / 1.7 ** 2, 1e-9, 'sym K');
+    near(ev(r.Kint), 1 / 1.7 ** 2, 1e-9, 'sym K intrinsic');
+    console.log('   K =', r.K.toString(), ' H =', r.H.toString(), ' Kint =', r.Kint.toString());
   });
   for (const [name, fn] of tests) {
     try { await fn(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, e.stack); }
