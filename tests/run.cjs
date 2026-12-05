@@ -60,7 +60,7 @@ test('Schwarzschild (book signature): Ricci = 0, Kretschmann = 12 rs^2 / r^6', (
   const g = [['-1/(1-rs/r)', '0', '0', '0'], [null, '-r^2', '0', '0'], [null, null, '-r^2*sin(theta)^2', '0'], [null, null, null, '1-rs/r']];
   const m = new CV.Metric({ cnames: ['r', 'theta', 'phi', 't'], pnames: ['rs'], g });
   m.setParams([1]);
-  const r = m.at([3.1, 1.0, 0.3, 0]);
+  const r = m.at([3.1, 1.0, 0.3, 0], { kretschmann: true });
   let mx = 0; r.ricci.forEach(row => row.forEach(v => { mx = Math.max(mx, Math.abs(v)); }));
   near(mx, 0, 1e-9, 'Ricci flat');
   near(r.kretschmann, 12 / 3.1 ** 6, 1e-8, 'Kretschmann');

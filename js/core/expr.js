@@ -177,6 +177,20 @@
     };
     (ctx.extra || []).forEach(consider);
 
+    // reciprocal functions and even powers of square roots: rewrite into sin/cos/sinh/cosh and
+    // plain powers, so the rational canonicalizer can cancel them (e.g. sech(u)^2 cosh(u)^2 = 1)
+    if (/\b(sech|csch|coth|tanh|sec|csc|cot|tan|sqrt)\(/.test(node.toString())) {
+      try {
+        const rw = rewriteRecip(node);
+        if (rw.toString() !== node.toString()) {
+          const sub = Object.assign({}, ctx, { extra: [] });
+          const r = CV.simplifyVerified(rw, sub);
+          consider(r);
+          consider(rw);
+        }
+      } catch (e) { /* keep the other candidates */ }
+    }
+
     const str = node.toString();
     const hasTrig = hasFn(str, /\b(sin|cos|tan)\(/);
     const hasHyp = hasFn(str, /\b(sinh|cosh|tanh)\(/);
@@ -193,6 +207,28 @@
     if (bestLen > LONG) canon.forEach(c => { if (len(c) < SMALL) consider(basicSimplify(c)); });
     return best;
   };
+
+  const RECIP = { sech: ['1', 'cosh'], csch: ['1', 'sinh'], sec: ['1', 'cos'], csc: ['1', 'sin'],
+    coth: ['cosh', 'sinh'], cot: ['cos', 'sin'], tanh: ['sinh', 'cosh'], tan: ['sin', 'cos'] };
+  /** sech(x) -> 1/cosh(x), tan(x) -> sin(x)/cos(x), ...; sqrt(a)^(2k) -> a^k. */
+  function rewriteRecip(node) {
+    return node.transform(n => {
+      if (n.type === 'FunctionNode' && n.args.length === 1 && RECIP[n.fn.name]) {
+        const [num, den] = RECIP[n.fn.name];
+        const a = rewriteRecip(n.args[0]);
+        const top = num === '1' ? new math.ConstantNode(1) : new math.FunctionNode(num, [a]);
+        return new math.OperatorNode('/', 'divide', [top, new math.FunctionNode(den, [a])]);
+      }
+      if (n.type === 'OperatorNode' && n.fn === 'pow') {
+        const b = strip(n.args[0]), e = strip(n.args[1]);
+        if (b.type === 'FunctionNode' && b.fn.name === 'sqrt' && e.type === 'ConstantNode' && Number.isInteger(e.value) && e.value % 2 === 0) {
+          const inner = rewriteRecip(b.args[0]);
+          return e.value === 2 ? new math.ParenthesisNode(inner) : new math.OperatorNode('^', 'pow', [new math.ParenthesisNode(inner), new math.ConstantNode(e.value / 2)]);
+        }
+      }
+      return n;
+    });
+  }
 
   /* --------------------------------------------------------------------- TeX */
 

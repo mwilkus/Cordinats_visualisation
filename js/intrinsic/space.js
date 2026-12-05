@@ -1,0 +1,295 @@
+/* Space: a coordinate patch with a metric g_ij(u), given either directly (def.metric, upper
+   triangle as math.js strings) or as the metric induced by an embedding r(u) in R^3
+   (def.embed = [x, y, z], 2 coordinates). Wraps the numeric CV.Metric, coordinate ranges
+   (numbers, inf, or expressions in the parameters), lazy symbolic tensors and, for embedded
+   surfaces, fast position/Jacobian evaluation for the 3D view. */
+(function () {
+  'use strict';
+  const CV = (window.CV = window.CV || {});
+  const P = s => math.parse(String(s));
+  const par = nd => '(' + nd.toString() + ')';
+  const isZ = nd => !nd || CV.isZeroNode(nd);
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** Symbolic inverse of a small symmetric matrix of nodes (adjugate / det), simplified with simp. */
+  function symInverse(g, simp) {
+    const n = g.length;
+    const diag = g.every((row, i) => row.every((v, j) => i === j || isZ(v)));
+    if (diag) {
+      return {
+        det: simp(P(g.map((r, i) => par(r[i])).join('*'))),
+        gi: g.map((r, i) => r.map((v, j) => (i === j ? simp(P('1/' + par(v))) : CV.ZERO))),
+        diag: true
+      };
+    }
+    // Leibniz expansion for the determinant / cofactors (n <= 4)
+    const perms = m => {
+      if (m === 1) return [[[0], 1]];
+      const out = [];
+      perms(m - 1).forEach(([p, s]) => {
+        for (let k = 0; k <= p.length; k++) {
+          const q = p.slice(0, k).concat([m - 1], p.slice(k));
+          out.push([q, s * ((p.length - k) % 2 ? -1 : 1)]);
+        }
+      });
+      return out;
+    };
+    const detOf = (rows, cols) => {
+      const m = rows.length;
+      if (!m) return '1';
+      const t = [];
+      perms(m).forEach(([p, s]) => {
+        const f = p.map((c, r) => g[rows[r]][cols[c]]);
+        if (f.some(isZ)) return;
+        t.push((s < 0 ? '-' : '+') + f.map(par).join('*'));
+      });
+      return t.length ? t.join('') : '0';
+    };
+    const all = [...Array(n).keys()];
+    const det = simp(P(detOf(all, all)));
+    const gi = [...Array(n)].map(() => new Array(n).fill(CV.ZERO));
+    for (let i = 0; i < n; i++) for (let j = i; j < n; j++) {
+      const cof = detOf(all.filter(r => r !== j), all.filter(c => c !== i));
+      const sgn = (i + j) % 2 ? '-' : '';
+      gi[i][j] = gi[j][i] = cof === '0' ? CV.ZERO : simp(P(sgn + '(' + cof + ')/' + par(det)));
+    }
+    return { det, gi, diag: false };
+  }
+  CV.symInverse = symInverse;
+
+  /** Eigenvalues of a small symmetric matrix (cyclic Jacobi rotations). */
+  CV.symEigenvalues = function (M) {
+    const n = M.length;
+    const A = M.map(r => r.slice());
+    for (let sweep = 0; sweep < 60; sweep++) {
+      let off = 0;
+      for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) off += A[p][q] * A[p][q];
+      if (off < 1e-30) break;
+      for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
+        if (Math.abs(A[p][q]) < 1e-300) continue;
+        const th = (A[q][q] - A[p][p]) / (2 * A[p][q]);
+        const t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+        const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (let k = 0; k < n; k++) {
+          const akp = A[k][p], akq = A[k][q];
+          A[k][p] = c * akp - s * akq; A[k][q] = s * akp + c * akq;
+        }
+        for (let k = 0; k < n; k++) {
+          const apk = A[p][k], aqk = A[q][k];
+          A[p][k] = c * apk - s * aqk; A[q][k] = s * apk + c * aqk;
+        }
+      }
+    }
+    return A.map((r, i) => r[i]);
+  };
+
+  class Space {
+    constructor(def) {
+      this.def = def;
+      this.id = def.id;
+      this.name = def.name;
+      const n = (this.n = (def.coords || []).length);
+      if (n < 2 || n > 4) throw new Error('Need 2 to 4 coordinates');
+      this.coords = def.coords.map(c => Object.assign({}, c));
+      this.params = (def.params || []).map(p => Object.assign({}, p));
+      this.cnames = this.coords.map(c => c.n);
+      this.pnames = this.params.map(p => p.n);
+      this.names = this.cnames.concat(this.pnames);
+      const seen = new Set();
+      this.names.forEach(nm => {
+        if (!CV.isValidName(nm)) throw new Error('Invalid or reserved name: "' + nm + '"');
+        if (seen.has(nm)) throw new Error('Duplicate name: "' + nm + '"');
+        seen.add(nm);
+      });
+      const checkSyms = (node, what) => CV.symbolsOf(node).forEach(s => {
+        if (!seen.has(s)) throw new Error(what + ': unknown symbol "' + s + '"');
+      });
+      const parse = (s, what) => {
+        let node;
+        try { node = P(s === '' || s === undefined || s === null ? '0' : s); } catch (e) { throw new Error(what + ': ' + e.message); }
+        checkSyms(node, what);
+        return node;
+      };
+      this.embedded = !!def.embed;
+      if (def.embed) {
+        if (n !== 2) throw new Error('An embedding r(u, v) needs exactly 2 coordinates');
+        if (def.embed.length !== 3) throw new Error('An embedding needs x, y and z');
+        this.X = def.embed.map((s, a) => parse(s, ['x', 'y', 'z'][a]));
+        this.dX = this.X.map(x => this.cnames.map(c => math.derivative(x, c, { simplify: false })));
+        // induced metric a_ij = sum_a dX^a/du^i dX^a/du^j (raw, simplified later on demand)
+        this.gRaw = [...Array(n)].map((_, i) => [...Array(n)].map((__, j) => {
+          const t = [];
+          for (let a = 0; a < 3; a++) {
+            if (isZ(this.dX[a][i]) || isZ(this.dX[a][j])) continue;
+            t.push(par(this.dX[a][i]) + '*' + par(this.dX[a][j]));
+          }
+          return t.length ? P(t.join('+')) : CV.ZERO;
+        }));
+        const vm = CV.jsVarMap(this.names);
+        const decl = this.names.map((nm, k) => 'const _v' + k + '=V[' + k + '];').join('');
+        const parts = this.X.map(x => CV.toJS(x, vm));
+        const jparts = [];
+        for (let a = 0; a < 3; a++) for (let i = 0; i < 2; i++) jparts.push(isZ(this.dX[a][i]) ? '0' : CV.toJS(this.dX[a][i], vm));
+        /* eslint-disable no-new-func */
+        this._pos = new Function('H', 'return function(V){' + decl + 'return [' + parts.join(',') + '];}')(CV.H);
+        this._jac = new Function('H', 'return function(V){' + decl + 'return [' + jparts.join(',') + '];}')(CV.H);
+        /* eslint-enable no-new-func */
+      } else {
+        if (!def.metric) throw new Error('Give either the metric components or an embedding');
+        this.gRaw = [...Array(n)].map((_, i) => [...Array(n)].map((__, j) => {
+          const a = Math.min(i, j), b = Math.max(i, j);
+          const row = def.metric[a] || [];
+          // rows may hold only the upper triangle (row a starts at column a) or full rows
+          const s = row.length === n ? row[b] : row[b - a];
+          return parse(s, 'g_' + this.cnames[a] + this.cnames[b]);
+        }));
+      }
+      this.metric = new CV.Metric({ cnames: this.cnames, pnames: this.pnames, g: this.gRaw });
+      this._bounds = this.coords.map(c => [c.min, c.max].map((b, side) => {
+        const inf = CV.infBound(b);
+        if (inf !== null) return () => inf;
+        if (b === null || b === undefined || b === '') return () => (side ? Infinity : -Infinity);
+        if (typeof b === 'number') return () => b;
+        const node = P(b);
+        CV.symbolsOf(node).forEach(s => { if (!this.pnames.includes(s)) throw new Error('Range of ' + c.n + ': unknown symbol "' + s + '"'); });
+        return CV.compileNode(node, this.pnames);
+      }));
+      this.pvals = this.params.map(p => Number(p.value));
+      this.metric.setParams(this.pvals);
+      this._sym = null;
+      this._V = new Array(this.names.length).fill(0);
+    }
+
+    setParam(k, v) { this.pvals[k] = v; this.metric.setParams(this.pvals); this._sigCache = null; }
+
+    range(i) { return this._bounds[i].map(f => f(this.pvals)); }
+
+    /** Finite interval for sampling / default views. */
+    sampleRange(i) {
+      let [lo, hi] = this.range(i);
+      const d = Number(this.coords[i].def);
+      const c = Number.isFinite(d) ? d : (Number.isFinite(lo) ? lo + 1 : Number.isFinite(hi) ? hi - 1 : 0);
+      if (!Number.isFinite(lo)) lo = Math.min(c, Number.isFinite(hi) ? hi : c) - 2.5;
+      if (!Number.isFinite(hi)) hi = Math.max(c, lo) + 2.5;
+      return [lo, hi];
+    }
+
+    defaultPoint() {
+      return this.coords.map((c, i) => {
+        const [lo, hi] = this.range(i);
+        const v = Number(c.def);
+        if (Number.isFinite(v)) return Math.min(hi, Math.max(lo, v));
+        const [a, b] = this.sampleRange(i);
+        return (a + b) / 2;
+      });
+    }
+
+    wrap(i, v) {
+      if (!this.coords[i].periodic) return v;
+      const [lo, hi] = this.range(i);
+      const w = hi - lo;
+      return lo + ((((v - lo) % w) + w) % w);
+    }
+
+    /** Inside the coordinate domain (closed for finite bounds) and the metric is usable. */
+    inDomain(u) {
+      for (let i = 0; i < this.n; i++) {
+        if (this.coords[i].periodic) continue;
+        const [lo, hi] = this.range(i);
+        if (u[i] < lo || u[i] > hi) return false;
+      }
+      return true;
+    }
+
+    /** Signature of g at u: counts of positive, negative and (numerically) zero eigenvalues. */
+    signature(u) {
+      const ev = CV.symEigenvalues(this.metric.gamma(u).g);
+      const sc = Math.max(1e-300, ...ev.map(Math.abs));
+      let pos = 0, neg = 0, zero = 0;
+      ev.forEach(l => { if (Math.abs(l) < 1e-10 * sc) zero++; else if (l > 0) pos++; else neg++; });
+      return { pos, neg, zero, ev };
+    }
+
+    /** Embedding (surfaces only): Cartesian position and Jacobian columns at u. */
+    pos(u) {
+      const V = this._V;
+      for (let i = 0; i < this.n; i++) V[i] = u[i];
+      for (let k = 0; k < this.pvals.length; k++) V[this.n + k] = this.pvals[k];
+      return this._pos(V);
+    }
+    jac(u) {
+      const V = this._V;
+      for (let i = 0; i < this.n; i++) V[i] = u[i];
+      for (let k = 0; k < this.pvals.length; k++) V[this.n + k] = this.pvals[k];
+      const d = this._jac(V);
+      return [[d[0], d[2], d[4]], [d[1], d[3], d[5]]]; // E_i (Cartesian)
+    }
+
+    _samples(count, seed) {
+      const rnd = mulberry32(seed || 12345);
+      const out = [];
+      for (let s = 0; s < count; s++) {
+        const pv = this.pvals.map(v => (v === 0 ? 0.3 + rnd() : v * (0.85 + 0.3 * rnd())));
+        const saved = this.pvals;
+        this.pvals = pv;
+        const coords = this.coords.map((c, i) => {
+          const [lo, hi] = this.sampleRange(i);
+          return lo + (hi - lo) * (0.15 + 0.7 * rnd());
+        });
+        this.pvals = saved;
+        out.push(coords.concat(pv));
+      }
+      return out;
+    }
+
+    /** Lazy symbolic tensors: 'basic' (g, g^-1, det), 'christoffel', 'curvature'. */
+    symbolic(part, onProgress) {
+      if (!this._sym) this._sym = {};
+      const S = this._sym;
+      if (S[part]) return S[part];
+      const ctx = { names: this.names, samples: this._samples(7, 2024), maxLen: 1400 };
+      const simp = nd => { try { return CV.simplifyVerified(nd, ctx); } catch (e) { return nd; } };
+      let job;
+      if (part === 'basic') {
+        job = (async () => {
+          const n = this.n;
+          const g = [...Array(n)].map(() => new Array(n));
+          let done = 0;
+          for (let i = 0; i < n; i++) for (let j = i; j < n; j++) {
+            g[i][j] = g[j][i] = isZ(this.gRaw[i][j]) ? CV.ZERO : simp(this.gRaw[i][j]);
+            done++;
+            if (onProgress) onProgress(done / (n * (n + 1)), 'metric');
+            await new Promise(r => setTimeout(r, 0));
+          }
+          const { det, gi, diag } = symInverse(g, simp);
+          if (onProgress) onProgress(1, 'inverse metric');
+          return { g, gi, det, diag };
+        })();
+      } else if (part === 'christoffel') {
+        job = (async () => {
+          const b = await this.symbolic('basic');
+          return CV.tensor.christoffelSym({ g: b.g, gi: b.gi, cnames: this.cnames, ctx, onProgress });
+        })();
+      } else {
+        job = (async () => {
+          const b = await this.symbolic('basic');
+          const c = await this.symbolic('christoffel');
+          return CV.tensor.riemannSym({ g: b.g, gi: b.gi, Gamma: c.Gamma, cnames: this.cnames, ctx, onProgress });
+        })();
+      }
+      S[part] = job;
+      job.then(v => { job.__done = true; job.__val = v; }, () => { if (this._sym) delete this._sym[part]; });
+      return job;
+    }
+  }
+
+  CV.Space = Space;
+})();

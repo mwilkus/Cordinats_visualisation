@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Intrinsic Geometry Lab</title>
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/intrinsic.css">
+</head>
+<body class="intrinsic">
+<div id="app">
+  <!-- ============================================================ LEFT -->
+  <aside id="left" class="panel">
+    <header class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="30" height="30"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path d="M4 22 C 9 8, 23 8, 28 22" stroke="url(#lg)" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M6 27 C 12 18, 20 18, 26 27" stroke="url(#lg)" stroke-width="2" fill="none" stroke-linecap="round" opacity=".55"/><circle cx="16" cy="12.4" r="2.6" fill="#fff"/></svg>
+      </div>
+      <div>
+        <h1>Intrinsic Geometry Lab</h1>
+        <p class="sub">Geometry from the metric alone: curvature, geodesics, parallel transport</p>
+        <a class="page-link" href="index.html" title="Curvilinear coordinates in Euclidean space">← Coordinates lab</a>
+      </div>
+    </header>
+
+    <div class="scroll">
+      <!-- Space -->
+      <section class="card" id="card-space">
+        <div class="card-h"><h2>Space</h2>
+          <div class="h-actions">
+            <button class="icon-btn" id="btn-reset" title="Reset parameters, point and view"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5"/></svg></button>
+            <button class="icon-btn" id="btn-copy" title="Edit a copy as a custom space"><svg viewBox="0 0 24 24"><path d="M8 8h11v11H8z M5 16V5h11" /></svg></button>
+            <button class="icon-btn" id="btn-new" title="New custom space (metric or embedding)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+        </div>
+        <div class="select-wrap"><select id="sp-select"></select></div>
+        <div id="sp-custom" class="row-actions hidden">
+          <button class="btn sm" id="btn-edit">Edit</button>
+          <button class="btn sm danger" id="btn-delete">Delete</button>
+        </div>
+        <div class="badges" id="sp-badges"></div>
+        <div class="formula" id="sp-formula"></div>
+        <p class="note" id="sp-note"></p>
+        <div id="sp-params"></div>
+      </section>
+
+      <!-- Point -->
+      <section class="card">
+        <div class="card-h"><h2>Point P</h2></div>
+        <div id="pt-rows"></div>
+        <p class="hint">Drag P in the view, or double-click to move it.</p>
+      </section>
+
+      <!-- View -->
+      <section class="card">
+        <div class="card-h"><h2>View</h2></div>
+        <div class="field-row" id="w-view3d">
+          <span class="lbl">Show</span>
+          <div class="seg tiny-seg" id="seg-view">
+            <button type="button" data-v="2d" class="on" title="The coordinate chart – works for every metric">Chart</button>
+            <button type="button" data-v="3d" title="The embedded surface in R³ (only when an embedding is known)">Surface in R³</button>
+          </div>
+        </div>
+        <div class="field-row" id="w-display">
+          <span class="lbl">Chart</span>
+          <div class="seg tiny-seg" id="seg-display">
+            <button type="button" data-v="chart" title="u¹ horizontal, u² vertical">Rectangular</button>
+            <button type="button" data-v="polar" title="u¹ as radius, u² as angle">Polar</button>
+          </div>
+        </div>
+        <div class="field-row" id="w-axes">
+          <span class="lbl">Plane</span>
+          <div class="axes-pick"><select id="ax-a"></select><select id="ax-b"></select></div>
+        </div>
+        <p class="hint" id="axes-hint"></p>
+        <div class="field-row">
+          <span class="lbl">Background</span>
+          <div class="select-wrap"><select id="bg-select"></select></div>
+        </div>
+        <div class="grid2">
+          <label class="toggle"><input type="checkbox" id="t-grid" checked><span class="track"></span><span>Coordinate grid</span></label>
+          <label class="toggle"><input type="checkbox" id="t-tissot"><span class="track"></span><span>Metric ellipses</span></label>
+        </div>
+        <p class="hint">Metric ellipses (Tissot indicatrices) are the sets g<sub>ij</sub> du<sup>i</sup>du<sup>j</sup> = ε² – small geodesic circles as the chart sees them. Equal round ellipses mean the chart is undistorted there.</p>
+        <div class="row-actions"><button class="btn sm ghost" id="btn-reset-view">Reset view</button></div>
+      </section>
+
+      <!-- Geodesics -->
+      <section class="card">
+        <div class="card-h"><h2>Geodesics</h2></div>
+        <label class="toggle"><input type="checkbox" id="t-geo" checked><span class="track"></span><span>Geodesics from P</span></label>
+        <div id="geo-body" class="dim-when-off">
+          <div class="field-row">
+            <span class="lbl">Initial velocity</span>
+            <div class="seg tiny-seg" id="seg-init">
+              <button type="button" data-v="dir" class="on" title="Unit-speed geodesic in the view plane, at angle ψ (Riemannian metrics)">Direction ψ</button>
+              <button type="button" data-v="comp" title="Give du^i/dτ yourself; one component can be fixed by the normalisation g(v,v)">Components</button>
+            </div>
+          </div>
+          <div id="geo-dir">
+            <div class="field-row">
+              <span class="lbl">Shoot</span>
+              <div class="seg tiny-seg" id="seg-geomode">
+                <button type="button" data-v="single" class="on">One geodesic</button>
+                <button type="button" data-v="fan" title="Geodesics in all directions and the geodesic circle at distance ρ">Fan + circle</button>
+              </div>
+            </div>
+            <div class="field-row" id="w-psi"><span class="lbl">Direction ψ (°)</span><div id="f-psi"></div></div>
+            <div class="field-row" id="w-fanN"><span class="lbl">Fan size</span><div id="f-fanN"></div></div>
+            <p class="hint">ψ is measured from the u<sup>a</sup>-direction in a g-orthonormal frame at P. Drag the yellow handle in the view to aim.</p>
+          </div>
+          <div id="geo-comp">
+            <div class="select-wrap"><select id="geo-example"></select></div>
+            <div id="vcomp-rows"></div>
+            <div class="field-row">
+              <span class="lbl">Normalise</span>
+              <div class="select-wrap"><select id="geo-norm">
+                <option value="none">as entered</option>
+                <option value="unit">g(v,v) = 1 (unit / timelike)</option>
+                <option value="null">g(v,v) = 0 (null, light)</option>
+                <option value="spacelike">g(v,v) = −1 (spacelike)</option>
+              </select></div>
+            </div>
+            <div class="field-row"><span class="lbl">by solving for</span><div class="select-wrap"><select id="geo-solve"></select></div></div>
+            <p class="status" id="geo-status"></p>
+          </div>
+          <div class="field-row"><span class="lbl" id="lbl-T">Length</span><div id="f-T"></div></div>
+          <label class="toggle" id="w-transport"><input type="checkbox" id="t-transport" checked><span class="track"></span><span>Carry a vector along it (parallel transport)</span></label>
+          <div class="field-row" id="w-chi"><span class="lbl">its angle χ (°)</span><div id="f-chi"></div></div>
+        </div>
+      </section>
+
+      <!-- Holonomy -->
+      <section class="card" id="card-loop">
+        <div class="card-h"><h2>Parallel transport around a loop</h2></div>
+        <label class="toggle"><input type="checkbox" id="t-loop"><span class="track"></span><span>Transport a vector around a loop at P</span></label>
+        <div id="loop-body" class="dim-when-off off">
+          <div class="field-row">
+            <span class="lbl">Loop</span>
+            <div class="seg tiny-seg" id="seg-loop">
+              <button type="button" data-v="rect" class="on" title="Coordinate rectangle centred at P, counter-clockwise">Rectangle</button>
+              <button type="button" data-v="circle" title="The whole u²-circle through P (u² periodic)">u²-circle</button>
+            </div>
+          </div>
+          <div class="field-row" id="w-ha"><span class="lbl" id="lbl-ha">half-width</span><div id="f-ha"></div></div>
+          <div class="field-row" id="w-hb"><span class="lbl" id="lbl-hb">half-height</span><div id="f-hb"></div></div>
+          <p class="hint">The vector comes back rotated by the holonomy angle. Gauss–Bonnet: for a loop bounding a disc it equals ∫∫K dA over the enclosed region (mod 2π). Results are in the <b>Experiments</b> tab.</p>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- ============================================================ STAGE -->
+  <main id="stage">
+    <canvas id="chart"></canvas>
+    <div id="embed3d"></div>
+    <div class="hud tl glass" id="legend"></div>
+    <div class="hud bl glass" id="hud-point"></div>
+    <div class="hud br hint-hud" id="hud-hint"></div>
+    <div class="hud tr2 glass hidden" id="bg-legend"></div>
+    <div class="hud tr">
+      <button class="icon-btn" id="btn-toggle-left" title="Toggle left panel"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
+      <button class="icon-btn" id="btn-toggle-right" title="Toggle right panel"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM15 5v14"/></svg></button>
+    </div>
+  </main>
+
+  <!-- ============================================================ RIGHT -->
+  <aside id="right" class="panel">
+    <div class="right-h">
+      <div class="seg" id="seg-mode" role="tablist">
+        <button data-mode="alg" class="on">Algebraic</button>
+        <button data-mode="num">Numeric</button>
+      </div>
+      <div class="tabs" id="tabs">
+        <button data-tab="metric" class="on">Metric</button>
+        <button data-tab="christoffel">Christoffel</button>
+        <button data-tab="curvature">Curvature</button>
+        <button data-tab="geodesic">Geodesic eqs</button>
+        <button data-tab="experiments">Experiments</button>
+      </div>
+    </div>
+    <div class="scroll" id="tensor-body"></div>
+    <div class="progress hidden" id="sym-progress"><div class="bar"><i></i></div><div class="prog-row"><span id="sym-progress-label">Computing symbolic form…</span></div></div>
+  </aside>
+</div>
+
+<!-- ============================================================ EDITOR -->
+<dialog id="editor">
+  <form method="dialog" id="ed-form">
+    <header class="ed-h">
+      <h2 id="ed-title">Custom space</h2>
+      <button class="icon-btn" value="cancel" formnovalidate title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div class="ed-body">
+      <div class="ed-col">
+        <div class="field"><label>Name</label><input id="ed-name" type="text" required placeholder="My space"></div>
+        <div class="field"><label>Dimension</label>
+          <div class="seg" id="ed-dim"><button type="button" data-dim="2" class="on">2</button><button type="button" data-dim="3">3</button><button type="button" data-dim="4">4</button></div>
+        </div>
+        <div class="field">
+          <label>Parameters <small>constants usable in all formulas and ranges</small></label>
+          <div class="ip-head"><span>name</span><span>value</span><span>slider min</span><span>slider max</span><span></span></div>
+          <div id="ed-params"></div>
+          <button type="button" class="btn sm ghost" id="ed-add-param">+ Add parameter</button>
+        </div>
+        <div class="field">
+          <label>Coordinates <small>ranges may use parameters (e.g. <code>rs</code>) and inf / -inf</small></label>
+          <div class="ic-head"><span>name</span><span>min</span><span>max</span><span>default</span><span title="periodic">⟳</span></div>
+          <div id="ed-coords"></div>
+        </div>
+        <div class="field">
+          <label>Defined by</label>
+          <div class="seg" id="ed-kind"><button type="button" data-kind="metric" class="on">Metric g<sub>ij</sub></button><button type="button" data-kind="embed">Embedding r(u, v) in R³</button></div>
+        </div>
+        <div class="field" id="ed-metric-f">
+          <label>Metric components <small>upper triangle; g<sub>ji</sub> = g<sub>ij</sub>; any signature</small></label>
+          <div id="ed-metric"></div>
+        </div>
+        <div class="field hidden" id="ed-embed-f">
+          <label>Embedding <small>(2 coordinates) – the metric is the induced a<sub>αβ</sub> = E<sub>α</sub>·E<sub>β</sub></small></label>
+          <div class="map-row"><span class="k" data-tex="x ="></span><input id="ed-x" type="text" spellcheck="false"></div>
+          <div class="map-row"><span class="k" data-tex="y ="></span><input id="ed-y" type="text" spellcheck="false"></div>
+          <div class="map-row"><span class="k" data-tex="z ="></span><input id="ed-z" type="text" spellcheck="false"></div>
+        </div>
+        <div class="field"><label>Chart drawn as</label>
+          <div class="seg" id="ed-display"><button type="button" data-v="chart" class="on">Rectangular</button><button type="button" data-v="polar">Polar (u¹ radius, u² angle)</button></div>
+        </div>
+      </div>
+      <div class="ed-col preview">
+        <label>Preview</label>
+        <div id="ed-preview" class="formula"></div>
+        <div id="ed-status" class="status"></div>
+        <details class="ed-help">
+          <summary>Tips</summary>
+          <ul>
+            <li>math.js syntax: <code>sin</code>, <code>cosh</code>, <code>sqrt</code>, <code>exp</code>, <code>^</code>, <code>pi</code>.</li>
+            <li>Rotationally symmetric surfaces: <code>g = [[1, 0], [f(r)^2]]</code>, K = −f″/f.</li>
+            <li>Lorentzian metrics are fine (e.g. the book’s signature − − − +); use “Components” initial velocities for their geodesics.</li>
+            <li>Embedding a surface also gives the 3D view; the extrinsic quantities (second form, H) are in the coordinates lab’s Surface tab.</li>
+          </ul>
+        </details>
+      </div>
+    </div>
+    <footer class="ed-f">
+      <button type="button" class="btn ghost" id="ed-cancel">Cancel</button>
+      <button type="button" class="btn primary" id="ed-save">Save &amp; open</button>
+    </footer>
+  </form>
+</dialog>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="vendor/math.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="js/core/expr.js"></script>
+<script src="js/core/cas.js"></script>
+<script src="js/core/util.js"></script>
+<script src="js/core/tensor.js"></script>
+<script src="js/core/ui.js"></script>
+<script src="js/intrinsic/space.js"></script>
+<script src="js/intrinsic/metrics.js"></script>
+<script src="js/intrinsic/experiments.js"></script>
+<script src="js/intrinsic/chart.js"></script>
+<script src="js/intrinsic/embed3d.js"></script>
+<script src="js/intrinsic/editor.js"></script>
+<script src="js/intrinsic/app.js"></script>
+</body>
+</html>

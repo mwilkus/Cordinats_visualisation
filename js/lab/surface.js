@@ -21,18 +21,7 @@
   const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
   CV.surfOthers = k => [0, 1, 2].filter(t => t !== k);
 
-  /* colours: principal directions, and a diverging curvature map (negative blue, zero grey, positive red) */
-  CV.PRINC_COLORS = ['#fb923c', '#c084fc'];
-  const hex = h => [1, 3, 5].map(q => parseInt(h.slice(q, q + 2), 16));
-  const NEG = hex('#3d7fe0'), MID = hex('#8d96a8'), POS = hex('#e5534b');
-  /** RGB (0..255) for t in [-1, 1]. */
-  CV.curvRGB = function (t) {
-    if (!Number.isFinite(t)) return MID;
-    t = Math.max(-1, Math.min(1, t));
-    const c = t < 0 ? NEG : POS, f = Math.pow(Math.abs(t), 0.75);
-    return [0, 1, 2].map(q => MID[q] + (c[q] - MID[q]) * f);
-  };
-  CV.curvCSS = () => 'linear-gradient(90deg, rgb(' + NEG.join(',') + '), rgb(' + MID.join(',') + '), rgb(' + POS.join(',') + '))';
+  CV.PRINC_COLORS = ['#fb923c', '#c084fc']; // principal directions (curvRGB lives in core/util.js)
 
   /** Fast K and H at u on the surface u^k = const (used per vertex for colouring). */
   CV.surfaceCurvFast = function (sys, u, k) {

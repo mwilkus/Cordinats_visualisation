@@ -34,13 +34,6 @@
     }
   };
 
-  /** q-quantile (0..1) of the finite values. */
-  CV.quantile = function (vals, q) {
-    const a = vals.filter(Number.isFinite).sort((x, y) => x - y);
-    if (!a.length) return NaN;
-    return a[Math.min(a.length - 1, Math.max(0, Math.round(q * (a.length - 1))))];
-  };
-
   /** Arrow length factor (fraction of the sample spacing) for magnitude m. */
   CV.fieldLen = function (m, mref, mode) {
     if (!(m > 0) || !(mref > 0)) return 0;

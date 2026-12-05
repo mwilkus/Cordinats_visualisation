@@ -71,15 +71,7 @@
     };
   }
 
-  const INF_RE = /^\s*([+-]?)\s*(inf|infinity|∞)\s*$/i;
-  /** Infinite bound marker (number) or null. */
-  function infBound(b) {
-    if (typeof b === 'number' && !Number.isFinite(b) && !Number.isNaN(b)) return b;
-    if (b === null || b === undefined || b === '') return null;
-    const m = INF_RE.exec(String(b));
-    return m ? (m[1] === '-' ? -Infinity : Infinity) : null;
-  }
-  CV.infBound = infBound;
+  const infBound = b => CV.infBound(b); // core/util.js
 
   class CoordSystem {
     constructor(def) {

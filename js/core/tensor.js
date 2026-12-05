@@ -310,8 +310,9 @@
       return { u: u.slice(), g, gi, dg, G1, Gamma: G, det: ok ? det(g) : NaN, ok };
     }
 
-    /** Everything at u: gamma() plus ∂Γ, Riemann R^s_ijk, independent R_hijk, Ricci, scalar, Einstein, K. */
-    at(u) {
+    /** Everything at u: gamma() plus ∂Γ, Riemann R^s_ijk, independent R_hijk, Ricci, scalar, Einstein, K
+        (and the Kretschmann scalar when opts.kretschmann). */
+    at(u, opts) {
       const n = this.n, P = this._pi;
       const f = this.gamma(u);
       if (!f.ok) return f;
@@ -356,20 +357,28 @@
       let scalar = 0;
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) scalar += gi[i][j] * ricci[i][j];
       const einstein = ricci.map((row, i) => row.map((v, j) => v - 0.5 * f.g[i][j] * scalar));
-      let kretschmann = 0; // R_abcd R^abcd
-      {
-        // raise all with g^-1: use R^s_ijk -> R^{s}{}^{ijk}
-        const RL = [...Array(n)].map(() => [...Array(n)].map(() => arr3(n)));
-        for (let h = 0; h < n; h++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) RL[h][i][j][k] = lower(h, i, j, k);
-        for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) for (let cc = 0; cc < n; cc++) for (let d = 0; d < n; d++) {
-          if (RL[a][b][cc][d] === 0) continue;
-          let up = 0;
-          for (let p = 0; p < n; p++) for (let q = 0; q < n; q++) for (let r = 0; r < n; r++) for (let s = 0; s < n; s++) {
-            const w = gi[a][p] * gi[b][q] * gi[cc][r] * gi[d][s];
-            if (w) up += w * RL[p][q][r][s];
+      // Kretschmann scalar R_abcd R^abcd (optional: raise one index at a time, O(n^5))
+      let kretschmann = NaN;
+      if (opts && opts.kretschmann) {
+        let T = [...Array(n)].map((_, h) => [...Array(n)].map((__, i) => [...Array(n)].map((___, j) => [...Array(n)].map((____, k) => (j === k ? 0 : lower(h, i, j, k))))));
+        const low = T;
+        for (let slot = 0; slot < 4; slot++) {
+          const U = [...Array(n)].map(() => [...Array(n)].map(() => arr3(n)));
+          for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) for (let c = 0; c < n; c++) for (let d = 0; d < n; d++) {
+            let s = 0;
+            for (let p = 0; p < n; p++) {
+              const idx = [a, b, c, d];
+              const gp = gi[idx[slot]][p];
+              if (!gp) continue;
+              idx[slot] = p;
+              s += gp * T[idx[0]][idx[1]][idx[2]][idx[3]];
+            }
+            U[a][b][c][d] = s;
           }
-          kretschmann += RL[a][b][cc][d] * up;
+          T = U;
         }
+        kretschmann = 0;
+        for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) for (let c = 0; c < n; c++) for (let d = 0; d < n; d++) kretschmann += low[a][b][c][d] * T[a][b][c][d];
       }
       const K = n === 2 ? Rlow[0].v / f.det : null;
       return Object.assign(f, { dGamma: dG, R, Rlow, ricci, scalar, einstein, kretschmann, K });

@@ -1232,7 +1232,7 @@
     // Theorema Egregium
     let te = '';
     if (alg) {
-      te += texStr('R_{' + al + be + al + be + '} = ' + symTeX(sym.R1212), true);
+      te += texStr('R_{{' + al + '}{' + be + '}{' + al + '}{' + be + '}} = ' + symTeX(sym.R1212), true);
       te += texStr('K = \\frac{R_{1212}}{a} = ' + symTeX(sym.Kint), true);
     }
     const diff = Math.abs(s.K - s.Kint);

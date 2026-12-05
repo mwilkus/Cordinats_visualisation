@@ -1,0 +1,91 @@
+// Tests for the Intrinsic Geometry page logic (spaces, presets, experiments).  node tests/intrinsic.cjs
+const load = require('./load.cjs');
+const CV = load(['intrinsic/space.js', 'intrinsic/metrics.js', 'intrinsic/experiments.js']);
+let failed = 0, passed = 0;
+const near = (a, b, tol, msg) => {
+  const ok = Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+  if (ok) passed++; else { failed++; console.log('FAIL', msg, 'got', a, 'expected', b); }
+};
+const check = (c, msg) => { if (c) passed++; else { failed++; console.log('FAIL', msg); } };
+const space = id => new CV.Space(CV.INTRINSIC_SPACES.find(d => d.id === id));
+const K = (s, u) => s.metric.at(u).K;
+const C = Math.cosh, Sh = Math.sinh;
+
+(async () => {
+  const t0 = Date.now();
+  // closed-form Gaussian curvatures
+  near(K(space('sphere'), [1, 0.4]), 1, 1e-8, 'sphere');
+  { const s = space('torus'); const v = 2.1; near(K(s, [0.3, v]), Math.cos(v) / (0.8 * (2 + 0.8 * Math.cos(v))), 1e-8, 'torus'); }
+  near(K(space('pseudosphere'), [1.1, 0.5]), -1, 1e-7, 'pseudosphere');
+  near(K(space('cone'), [1.5, 0.3]), 0, 1e-9, 'cone');
+  near(K(space('catenoid'), [0.4, 0.7]), -1 / C(0.7) ** 4, 1e-8, 'catenoid');
+  near(K(space('helicoid'), [0.4, 0.5]), -1 / (1 + 0.25) ** 2, 1e-8, 'helicoid');
+  near(K(space('saddle'), [0.4, 0.3]), -4 * 0.16 / (1 + 4 * 0.16 * 0.25) ** 2, 1e-8, 'saddle');
+  near(K(space('halfplane'), [0, 1]), -1, 1e-9, 'half-plane');
+  near(K(space('disk'), [0.3, 0.6]), -1, 1e-8, 'disk');
+  near(K(space('warped'), [1.2, 0.3]), -6 * 0.5 / (1 + 0.5 * 1.44), 1e-8, 'warped');
+  near(K(space('flamm'), [2.5, 0.4]), -1 / (2 * 2.5 ** 3), 1e-8, 'flamm');
+  near(K(space('flatpolar'), [1.2, 0.5]), 0, 1e-9, 'flat polar');
+  { const s = space('s3'); const r = s.metric.at([1, 1.2, 0.4]); near(r.scalar, -6, 1e-7, 'S3 book scalar'); }
+  { const s = space('schwarzschild'); const r = s.metric.at([5, 1.1, 0.3, 0], { kretschmann: true });
+    near(r.kretschmann, 12 / 5 ** 6, 1e-8, 'Kretschmann'); near(Math.max(...r.ricci.flat().map(Math.abs)), 0, 1e-10, 'Ricci 0'); }
+  { const s = space('minkowski'); const r = s.metric.at([5, 1.1, 0.3, 0]); near(Math.max(...r.Rlow.map(c => Math.abs(c.v))), 0, 1e-10, 'Minkowski flat');
+    const sg = s.signature([5, 1.1, 0.3, 0]); check(sg.pos === 1 && sg.neg === 3, 'signature −−−+'); }
+  // every preset: symbolic curvature finishes and agrees numerically
+  for (const def of CV.INTRINSIC_SPACES) {
+    const s = new CV.Space(def);
+    const t = Date.now();
+    const R = await s.symbolic('curvature');
+    const u = s.defaultPoint();
+    const num = s.metric.at(u);
+    const vals = u.concat(s.pvals);
+    const f = nd => CV.compileNode(nd, s.names)(vals);
+    if (s.n === 2) near(f(R.K), num.K, 1e-6, 'symbolic K ' + def.id);
+    else near(f(R.scalar), num.scalar, 1e-6, 'symbolic scalar ' + def.id);
+    console.log('   ', def.id.padEnd(14), 'symbolic curvature', Date.now() - t, 'ms', s.n === 2 ? 'K = ' + R.K.toString() : 'R = ' + R.scalar.toString());
+  }
+  // geodesic circle on the unit sphere: C = 2π sin ρ
+  { const s = space('sphere'); const rho = 1.0;
+    const fr = CV.geo.fan(s, [Math.PI / 2, 0.4], [0, 1], 24, rho); // away from the poles (coordinate singularities)
+    check(fr.complete, 'fan complete');
+    near(fr.ratio, Math.sin(rho) / rho, 2e-4, 'geodesic circle sphere'); }
+  { const s = space('halfplane'); const rho = 0.8;
+    const fr = CV.geo.fan(s, [0, 1], [0, 1], 24, rho);
+    near(fr.ratio, Math.sinh(rho) / rho, 2e-4, 'geodesic circle H2'); }
+  // holonomy: cone apex 2π(1 − sin α); sphere latitude; torus rectangle vs ∫K dA
+  { const s = space('cone'); const h = CV.geo.holonomy(s, [1.5, 0.3], { type: 'circle' }, [1, 0]);
+    near(h.angle, CV.geo.wrapPi(2 * Math.PI * (1 - Math.sin(0.5))), 1e-6, 'cone holonomy');
+    near(h.regions[0].value, 0, 1e-9, 'cone ∫K = 0'); }
+  { const s = space('sphere'); const h = CV.geo.holonomy(s, [1, 0.4], { type: 'circle' }, [1, 0]);
+    near(h.angle, CV.geo.wrapPi(2 * Math.PI * (1 - Math.cos(1))), 1e-6, 'sphere latitude holonomy');
+    near(h.regions[0].value, 2 * Math.PI * (1 - Math.cos(1)), 1e-6, 'cap area'); }
+  { const s = space('torus'); const h = CV.geo.holonomy(s, [0.3, 0.6], { type: 'rect', ha: 0.5, hb: 0.6 }, [1, 0]);
+    near(h.angle, CV.geo.wrapPi(h.regions[0].value), 1e-6, 'torus rectangle: holonomy = ∫K dA');
+    check(h.lenDrift < 1e-8, 'transport keeps the length'); }
+  // Schwarzschild: precessing orbit, advance ≈ 3π rs / (a (1 − e²)) (weak-field estimate)
+  { const s = space('schwarzschild'); const ex = s.def.examples[0];
+    const nv = CV.geo.normalise(s, ex.u, ex.v, ex.norm, ex.solve);
+    check(nv.ok, 'normalise timelike');
+    near(s.metric.dot(ex.u, nv.v, nv.v), 1, 1e-12, 'g(v,v) = 1');
+    const g = CV.geo.geodesic(s, ex.u, nv.v, ex.T, [], { maxPts: 20000 });
+    check(g.reason === 'done', 'orbit integrated: ' + g.reason);
+    check(g.drift < 1e-6, 'g(v,v) conserved, drift ' + g.drift);
+    const pa = CV.geo.periapsis(g.pts, 0, 2);
+    check(pa && pa.mins.length >= 3, 'several periapses');
+    const p = pa.a * (1 - pa.e * pa.e);
+    const weak = 3 * Math.PI / p, strong = 2 * Math.PI * (1 / Math.sqrt(1 - 3 / p) - 1);
+    console.log('    perihelion advance', pa.advance.toFixed(4), 'rad/orbit; 2π[(1−3rs/p)^(−1/2) − 1] =', strong.toFixed(4), '; weak field 3π rs/p =', weak.toFixed(4));
+    near(pa.advance, strong, 0.02, 'advance vs 2π[(1−3rs/p)^(−1/2) − 1]');
+    const c = s.def.examples[1]; const nc = CV.geo.normalise(s, c.u, c.v, c.norm, c.solve);
+    const gc = CV.geo.geodesic(s, c.u, nc.v, c.T, [], { maxPts: 20000 });
+    near(Math.max(...gc.pts.map(p => Math.abs(p.u[0] - 12))), 0, 1e-3, 'circular orbit stays at r = 12');
+    const l = s.def.examples[3]; const nl = CV.geo.normalise(s, l.u, l.v, l.norm, l.solve);
+    near(s.metric.dot(l.u, nl.v, nl.v), 0, 1e-12, 'null');
+    const gl = CV.geo.geodesic(s, l.u, nl.v, l.T, [], { maxPts: 20000 });
+    const end = gl.pts[gl.pts.length - 1];
+    const defl = end.u[2] - Math.PI - Math.PI; // total change of φ minus π (straight line)
+    console.log('    light deflection (b = 5 rs, finite distance)', (gl.pts[gl.pts.length - 1].u[2] - l.u[2]).toFixed(4), 'rad swept; ends at r =', end.u[0].toFixed(2), gl.reason);
+  }
+  console.log(passed + ' checks passed, ' + failed + ' failed (' + (Date.now() - t0) + ' ms)');
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.log(e.stack); process.exit(1); });
