@@ -65,15 +65,28 @@
     }
 
     /** HTML labels (KaTeX) at 3D points, re-projected every frame. */
-    _clearLabels() { this.lbls.forEach(l => l.el.remove()); this.lbls = []; }
+    // labels are pooled by their TeX: during the marker animation they are moved, not re-created
+    // (a freshly created label would flash at the corner until the next frame places it)
+    _clearLabels() { this.lbls = []; this._lblPool = this._lblPool || new Map(); }
     _label(tex, pos, color, dy) {
       if (!this.labelLayer) return;
-      const el = document.createElement('div');
-      el.className = 'elbl';
-      el.style.color = color;
-      katex.render(tex, el, { throwOnError: false });
-      this.labelLayer.appendChild(el);
-      this.lbls.push({ el, pos: pos.clone(), dy: dy || 0 });
+      const key = tex + '|' + color;
+      let el = this._lblPool.get(key);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'elbl';
+        el.style.color = color;
+        el.style.display = 'none';
+        katex.render(tex, el, { throwOnError: false });
+        this.labelLayer.appendChild(el);
+        this._lblPool.set(key, el);
+      }
+      this.lbls.push({ el, key, pos: pos.clone(), dy: dy || 0 });
+    }
+    _finishLabels() {
+      const used = new Set(this.lbls.map(l => l.key));
+      for (const [key, el] of this._lblPool) if (!used.has(key)) { el.remove(); this._lblPool.delete(key); }
+      this._placeLabels();
     }
     _placeLabels() {
       if (!this.lbls.length) return;
@@ -215,7 +228,7 @@
       while (this.dynGroup.children.length) { const ch = this.dynGroup.children.pop(); this._dispose(ch); }
       this._clearLabels();
       const sp = this.space;
-      if (!sp || !sp.embedded) return;
+      if (!sp || !sp.embedded) { this._finishLabels(); return; }
       const S = this.size || 1;
       const x = sp.pos(st.point);
       this.pMesh.visible = x.every(Number.isFinite);
@@ -235,6 +248,7 @@
         }
       }
       if (st.curveOn && R.curve && !R.curve.error) this._drawCurve(st, R.curve, R.curveAt);
+      this._finishLabels();
       if (R.loop && !R.loop.error) {
         const L = R.loop;
         this._line(L.pts.map(p => p.u), 0xa78bfa);

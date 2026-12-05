@@ -793,50 +793,53 @@
     const sp = state.space, R = state.results || {};
     const ct = sp.cnames.map(CV.symTex);
     let html = '';
-    const kv = rows => '<div class="res-grid">' + rows.map(([k, v]) => '<span>' + k + '</span><span class="v">' + v + '</span>').join('') + '</div>';
+    // rows: [label (TeX), value (TeX)] – typeset like the other tabs
+    const kv = rows => '<div class="res-grid tex">' + rows.map(([k, v]) => '<span class="k">' + texStr(k) + '</span><span class="v">' + texStr(v) + '</span>').join('') + '</div>';
+    const n = (v, d) => (Number.isFinite(v) ? fmt(Math.abs(v) < 1e-14 ? 0 : v, d || 6) : '\\text{–}');
+    const vec = (a, d) => (a ? '\\left(' + a.map(x => n(x, d || 4)).join(',\\;') + '\\right)' : '\\text{–}');
+    const T = s => '\\text{' + s + '}';
+    const arrow = (a, b, d) => n(a, d) + '\\;\\to\\;' + n(b, d);
     const at = sp.metric.at(state.point, { kretschmann: sp.n > 2 });
     if (at.ok) {
-      const rows = [['P', '(' + state.point.map(v => plain(v, 5)).join(', ') + ')']];
-      if (sp.n === 2) rows.push(['K at P', plain(at.K, 6)]); else { rows.push(['R at P', plain(at.scalar, 6)]); rows.push(['R<sub>abcd</sub>R<sup>abcd</sup>', plain(at.kretschmann, 6)]); }
+      const rows = [['P', vec(state.point, 5)]];
+      if (sp.n === 2) rows.push(['K(P)', n(at.K)]);
+      else { rows.push(['R(P)', n(at.scalar)]); rows.push(['R_{abcd}R^{abcd}(P)', n(at.kretschmann)]); }
       html += block('At P', '', kv(rows));
     }
     if (R.geoError) html += block('Geodesic', '', '<p class="cap warn-line">' + R.geoError + '</p>');
     if (R.geo) {
       const g = R.geo, last = g.pts[g.pts.length - 1];
       const reason = { done: 'reached the end of the parameter range', domain: 'stopped: left the coordinate domain or hit a singularity of the chart', steps: 'stopped: too many steps (shorten it)', stiff: 'stopped: the step size collapsed – the metric degenerates or the chart is singular there' }[g.reason] || g.reason;
-      const rows = [['parameter range', plain(last.t, 5) + ' of ' + plain(state.T, 5)], ['end point', '(' + last.u.map(v => plain(v, 5)).join(', ') + ')'],
-        ['g(u̇, u̇) start → end', plain(g.norm0, 8) + ' → ' + plain(g.norm1, 8)], ['steps', String(g.pts.length)]];
-      const cyc = cyclicCoords(sp);
-      cyc.forEach(k => {
+      const rows = [['\\tau_{\\text{end}}\\,/\\,\\tau_{\\max}', n(last.t, 5) + '\\,/\\,' + n(state.T, 5)], ['u^i_{\\text{end}}', vec(last.u, 5)],
+        ['g_{ij}\\dot u^i\\dot u^j\\ \\ (\\text{start}\\to\\text{end})', arrow(g.norm0, g.norm1, 8)], [T('steps'), String(g.pts.length)]];
+      cyclicCoords(sp).forEach(k => {
         const p = pt => { const f = sp.metric.gamma(pt.u); let s = 0; for (let j = 0; j < sp.n; j++) s += f.g[k][j] * pt.v[j]; return s; };
-        rows.push(['p<sub>' + CV.uniName(sp.cnames[k]) + '</sub> start → end', plain(p(g.pts[0]), 8) + ' → ' + plain(p(last), 8)]);
+        rows.push(['p_{' + ct[k] + '} = g_{{' + ct[k] + '}j}\\dot u^j', arrow(p(g.pts[0]), p(last), 8)]);
       });
-      if (g.pts[0].W && g.pts[0].W.length) {
-        const a0 = sp.n === 2 ? sp.metric.angle2(g.pts[0].u, g.pts[0].v, g.pts[0].W[0]) : NaN;
-        const a1 = sp.n === 2 ? sp.metric.angle2(last.u, last.v, last.W[0]) : NaN;
-        if (sp.n === 2) rows.push(['angle(u̇, W) start → end', plain(a0 / DEG, 6) + '° → ' + plain(a1 / DEG, 6) + '°']);
+      if (sp.n === 2 && g.pts[0].W && g.pts[0].W.length) {
+        const a0 = sp.metric.angle2(g.pts[0].u, g.pts[0].v, g.pts[0].W[0]), a1 = sp.metric.angle2(last.u, last.v, last.W[0]);
+        rows.push(['\\angle(\\dot u, W)', n(a0 / DEG, 6) + '^\\circ\\;\\to\\;' + n(a1 / DEG, 6) + '^\\circ']);
       }
       html += block('Geodesic', reason + '. A geodesic keeps g(u̇, u̇) constant; along it the tangent is itself parallel-transported, so a transported vector keeps its angle to the geodesic.', kv(rows));
     }
     if (R.fan) {
       const f = R.fan;
-      const rows = [['radius ρ', plain(state.T, 5)], ['geodesics', String(f.geos.length) + (f.complete ? '' : ' (some stopped at the chart boundary)')]];
+      const rows = [['\\rho', n(state.T, 5)], [T('geodesics'), f.geos.length + (f.complete ? '' : '\\ \\text{(some stopped at the chart boundary)}')]];
       if (f.complete) {
-        rows.push(['circumference C', plain(f.C, 6)]);
-        rows.push(['C / 2πρ', plain(f.ratio, 6)]);
-        if (Number.isFinite(f.K)) rows.push(['1 − Kρ²/6 (small ρ)', plain(f.expected, 6)]);
+        rows.push(['C', n(f.C)], ['C/2\\pi\\rho', n(f.ratio)]);
+        if (Number.isFinite(f.K)) rows.push(['1 - K\\rho^2/6', n(f.expected)]);
       }
       html += block('Geodesic circle', 'The endpoints of all geodesics of length ρ from P form a geodesic circle. On a flat surface C = 2πρ; Bertrand–Diguet–Puiseux: C = 2πρ(1 − Kρ²/6 + …), so K = (3/π) lim (2πρ − C)/ρ³. For constant K: C/2πρ = sin(√K ρ)/(√K ρ) or sinh(√−K ρ)/(√−K ρ). (Measured along the endpoint curve, so near chart singularities such as poles it is less accurate.)', kv(rows));
     }
     if (R.peri) {
       const p = R.peri;
-      const rows = [['periapses found', String(p.mins.length)], ['r<sub>min</sub>, r<sub>max</sub>', plain(p.rmin, 6) + ', ' + plain(p.rmax, 6)],
-        ['a, e', plain(p.a, 5) + ', ' + plain(p.e, 4)], ['advance per orbit (measured)', plain(p.advance, 6) + ' rad = ' + plain(p.advance / DEG, 5) + '°']];
+      const rows = [[T('periapses'), String(p.mins.length)], ['r_{\\min},\\ r_{\\max}', n(p.rmin) + ',\\ ' + n(p.rmax)],
+        ['a,\\ e', n(p.a, 5) + ',\\ ' + n(p.e, 4)], ['\\Delta\\varphi - 2\\pi\\ \\ \\text{(measured)}', n(p.advance) + '\\ \\text{rad} = ' + n(p.advance / DEG, 5) + '^\\circ']];
       const rsK = sp.pnames.indexOf('rs');
       if (rsK >= 0) {
         const rs = sp.pvals[rsK], pl = p.a * (1 - p.e * p.e);
-        rows.push(['2π[(1 − 3r<sub>s</sub>/p)<sup>−1/2</sup> − 1]', plain(2 * Math.PI * (1 / Math.sqrt(1 - 3 * rs / pl) - 1), 6) + ' rad']);
-        rows.push(['3π r<sub>s</sub>/p (weak field)', plain(3 * Math.PI * rs / pl, 6) + ' rad']);
+        rows.push(['2\\pi\\left[(1 - 3r_s/p)^{-1/2} - 1\\right]', n(2 * Math.PI * (1 / Math.sqrt(1 - 3 * rs / pl) - 1)) + '\\ \\text{rad}']);
+        rows.push(['3\\pi r_s/p\\ \\ \\text{(weak field)}', n(3 * Math.PI * rs / pl) + '\\ \\text{rad}']);
       }
       html += block('Orbit: perihelion advance', 'Successive minima of the radius coordinate and the angle they advance by, beyond a full turn. In Newtonian gravity bound orbits close (advance 0); in the Schwarzschild metric they precess. p = a(1 − e²) is the semi-latus rectum; for Mercury the weak-field value gives the famous 43″ per century.', kv(rows));
     }
@@ -845,23 +848,26 @@
       if (c.error) html += block('Curve on the surface', '', '<p class="cap warn-line">' + c.error + '</p>');
       else if (R.curveAt) {
         const f = R.curveAt.frame;
-        const v3 = v => (v ? '(' + v.map(x => plain(x, 4)).join(', ') + ')' : '–');
-        const rows = [['s / length', plain(f.s, 5) + ' / ' + plain(c.length, 5)], ['u(t)', '(' + f.u.map(x => plain(x, 5)).join(', ') + ')']];
+        const rows = [['s\\,/\\,L', n(f.s, 5) + '\\,/\\,' + n(c.length, 5)], ['u^\\alpha', vec(f.u, 5)]];
         if (sp.embedded && f.T) {
-          rows.push(['T = dr/ds', v3(f.T)], ['K = dT/ds', v3(f.K)], ['κ = |K|', plain(f.kappa, 6) + (f.kappa > 1e-9 ? '  (radius ' + plain(1 / f.kappa, 5) + ')' : '')],
-            ['N = K/κ', v3(f.N)], ['B = T × N', v3(f.B)], ['τ', plain(f.tau, 6)],
-            ['n (surface)', v3(f.n)], ['u = n × T', v3(f.uS)],
-            ['κ(n) = K·n', plain(f.kn, 6)], ['κ(n) = II/I = b<sub>αβ</sub>u′<sup>α</sup>u′<sup>β</sup>/a<sub>αβ</sub>u′<sup>α</sup>u′<sup>β</sup>', plain(f.knForm, 6)],
-            ['κ(g) = (T × K)·n', plain(f.kg, 6)], ['κ(g) from the metric only (1.5.48)', plain(f.kgInt, 6)],
-            ['κ(n)² + κ(g)² − κ²', plain(f.kn * f.kn + f.kg * f.kg - f.kappa * f.kappa, 2)]);
-          if (R.curveAt.frenet) rows.push(['Frenet–Serret residuals (1.5.13)', R.curveAt.frenet.map(v => plain(v, 2)).join(', ')]);
+          rows.push(['\\mathbf T = d\\mathbf r/ds', vec(f.T)], ['\\mathbf K = d\\mathbf T/ds', vec(f.K)],
+            ['\\kappa = |\\mathbf K|', n(f.kappa) + (f.kappa > 1e-9 ? '\\quad (1/\\kappa = ' + n(1 / f.kappa, 5) + ')' : '')],
+            ['\\mathbf N = \\mathbf K/\\kappa', vec(f.N)], ['\\mathbf B = \\mathbf T\\times\\mathbf N', vec(f.B)], ['\\tau', n(f.tau)],
+            ['\\mathbf n', vec(f.n)], ['\\mathbf u = \\mathbf n\\times\\mathbf T', vec(f.uS)],
+            ['\\kappa_{(n)} = \\mathbf K\\cdot\\mathbf n', n(f.kn)],
+            ['\\kappa_{(n)} = \\dfrac{b_{\\alpha\\beta}\\,\\dot u^\\alpha\\dot u^\\beta}{a_{\\alpha\\beta}\\,\\dot u^\\alpha\\dot u^\\beta}', n(f.knForm)],
+            ['\\kappa_{(g)} = (\\mathbf T\\times\\mathbf K)\\cdot\\mathbf n', n(f.kg)], ['\\kappa_{(g)}\\ \\text{from } a_{\\alpha\\beta}\\text{ only (1.5.48)}', n(f.kgInt)],
+            ['\\kappa_{(n)}^2 + \\kappa_{(g)}^2 - \\kappa^2', n(f.kn * f.kn + f.kg * f.kg - f.kappa * f.kappa, 2)]);
+          if (R.curveAt.frenet) {
+            const [a, b, d] = R.curveAt.frenet;
+            rows.push(['\\left|\\tfrac{d\\mathbf T}{ds} - \\kappa\\mathbf N\\right|', n(a, 2)], ['\\left|\\tfrac{d\\mathbf N}{ds} - \\tau\\mathbf B + \\kappa\\mathbf T\\right|', n(b, 2)], ['\\left|\\tfrac{d\\mathbf B}{ds} + \\tau\\mathbf N\\right|', n(d, 2)]);
+          }
         } else {
-          rows.push(['T (coordinates)', '(' + f.Tc.map(x => plain(x, 5)).join(', ') + ')'], ['u = n × T (coordinates)', '(' + f.uc.map(x => plain(x, 5)).join(', ') + ')'],
-            ['κ(g) (metric only)', plain(f.kgInt, 6)]);
+          rows.push(['T^\\alpha', vec(f.Tc, 5)], ['u^\\alpha\\ \\ (\\mathbf u = \\mathbf n\\times\\mathbf T)', vec(f.uc, 5)], ['\\kappa_{(g)}\\ \\text{(metric only)}', n(f.kgInt)]);
         }
         html += block('Curve on the surface at the marker',
-          'T = dr/ds is a unit vector, so K = dT/ds is perpendicular to it (1.5.3); κ = |K| and N = K/κ, B = T × N give the Frenet–Serret formulas dT/ds = κN, dN/ds = τB − κT, dB/ds = −τN (1.5.13; residuals by finite differences). K lies in the plane of the surface normal n and u = n × T: K = κ(n) n + κ(g) u (1.5.23). κ(n) also equals II/I, a property of the surface and the direction only (Meusnier); κ(g) needs only the metric – it is the curvature an inhabitant of the surface measures, and it vanishes exactly on geodesics.' +
-          (sp.embedded ? '' : ' This space has no embedding: κ, τ and κ(n) do not exist, κ(g) does.'), kv(rows));
+          'T = dr/ds is a unit vector, so K = dT/ds is perpendicular to it (1.5.3); κ = |K| and N = K/κ, B = T × N give the Frenet–Serret formulas dT/ds = κN, dN/ds = τB − κT, dB/ds = −τN (1.5.13; residuals by finite differences). K lies in the plane of the surface normal n and u = n × T: K = κ<sub>(n)</sub>n + κ<sub>(g)</sub>u (1.5.23). κ<sub>(n)</sub> also equals II/I, a property of the surface and the direction only (Meusnier); κ<sub>(g)</sub> needs only the metric – it is the curvature an inhabitant of the surface measures, and it vanishes exactly on geodesics.' +
+          (sp.embedded ? '' : ' This space has no embedding: κ, τ and κ<sub>(n)</sub> do not exist, κ<sub>(g)</sub> does.'), kv(rows));
       }
     }
     if (R.loop) {
@@ -869,11 +875,12 @@
       if (L.error) html += block('Holonomy', '', '<p class="cap warn-line">' + L.error + '</p>');
       else {
         const pos = L.angle < 0 ? L.angle + 2 * Math.PI : L.angle;
-        const rows = [['rotation of the vector', plain(L.angle, 6) + ' rad = ' + plain(L.angle / DEG, 6) + '°'], ['… the same in [0, 2π)', plain(pos, 6) + ' rad = ' + plain(pos / DEG, 6) + '°'], ['|W| drift', plain(L.lenDrift, 2)]];
+        const ang = v => n(v) + '\\ \\text{rad} = ' + n(v / DEG, 6) + '^\\circ';
+        const rows = [['\\Delta\\theta_{W}\\in(-\\pi,\\pi]', ang(L.angle)], ['\\Delta\\theta_{W}\\in[0,2\\pi)', ang(pos)], ['|W|\\ \\text{drift}', n(L.lenDrift, 2)]];
         L.regions.forEach(r => {
           const v = r.sign * r.value;
-          rows.push(['∫∫K dA, ' + r.label, plain(r.value, 6) + (r.sign < 0 ? ' (enclosed clockwise: −' + plain(r.value, 4) + ')' : '')]);
-          rows.push(['… reduced to (−π, π]', plain(CV.geo.wrapPi(v), 6)]);
+          rows.push(['\\iint_{' + r.tex + '} K\\,dA', n(r.value) + (r.sign < 0 ? '\\ \\ \\text{(clockwise: } -' + n(r.value, 4) + ')' : '')]);
+          rows.push(['\\quad\\text{reduced to } (-\\pi,\\pi]', n(CV.geo.wrapPi(v))]);
         });
         html += block('Holonomy around the loop', 'Gauss–Bonnet for parallel transport: around a loop that bounds a disc D, counter-clockwise in (' + sp.cnames.map(CV.uniName).join(', ') + '), the vector turns by ∫∫<sub>D</sub>K dA (mod 2π). For a ' + CV.uniName(sp.cnames[1]) + '-circle the region is a band reaching a coordinate boundary: if that boundary is a single point (a pole, the apex of a cone) the formula holds with the curvature concentrated there – the cone has K = 0 everywhere else, yet the vector turns. On a torus, a loop around the hole bounds no disc at all.', kv(rows));
       }

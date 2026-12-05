@@ -140,8 +140,9 @@
       curve = t => ({ u: [ua, u[1] + t], du: [0, 1] });
       t1 = b1 - b0;
       const [lo, hi] = space.range(0);
-      if (Number.isFinite(lo)) regions.push({ label: space.cnames[0] + ' from ' + (+lo.toPrecision(4)) + ' to ' + (+ua.toPrecision(4)), value: iK(lo, ua, b0, b1, fast ? 10 : 40), sign: 1 });
-      if (Number.isFinite(hi)) regions.push({ label: space.cnames[0] + ' from ' + (+ua.toPrecision(4)) + ' to ' + (+hi.toPrecision(4)), value: iK(ua, hi, b0, b1, fast ? 10 : 40), sign: -1 });
+      const nm = CV.symTex ? CV.symTex(space.cnames[0]) : space.cnames[0], fx = v => +v.toPrecision(4);
+      if (Number.isFinite(lo)) regions.push({ label: space.cnames[0] + ' from ' + fx(lo) + ' to ' + fx(ua), tex: fx(lo) + '\\le ' + nm + '\\le ' + fx(ua), value: iK(lo, ua, b0, b1, fast ? 10 : 40), sign: 1 });
+      if (Number.isFinite(hi)) regions.push({ label: space.cnames[0] + ' from ' + fx(ua) + ' to ' + fx(hi), tex: fx(ua) + '\\le ' + nm + '\\le ' + fx(hi), value: iK(ua, hi, b0, b1, fast ? 10 : 40), sign: -1 });
     } else {
       const ha = loop.ha, hb = loop.hb;
       const c = [[u[0] - ha, u[1] - hb], [u[0] + ha, u[1] - hb], [u[0] + ha, u[1] + hb], [u[0] - ha, u[1] + hb]];
@@ -152,7 +153,7 @@
       };
       t1 = 4;
       for (const p of c) if (!space.inDomain(p) || !m.gamma(p).ok) return { error: 'the rectangle leaves the coordinate domain – make it smaller' };
-      regions.push({ label: 'inside the rectangle', value: iK(c[0][0], c[1][0], c[0][1], c[2][1], fast ? 8 : 24), sign: 1 });
+      regions.push({ label: 'inside the rectangle', tex: '\\text{rectangle}', value: iK(c[0][0], c[1][0], c[0][1], c[2][1], fast ? 8 : 24), sign: 1 });
     }
     // transport piecewise (corners are kinks: integrate each side separately)
     const pts = [];

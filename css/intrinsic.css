@@ -50,3 +50,8 @@
 .cp-legend span::before { content: ""; display: inline-block; width: 14px; height: 2px; margin-right: 5px; vertical-align: middle; background: var(--c, #fff); }
 #embed-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #embed-labels .elbl { position: absolute; left: 0; top: 0; font-size: 14px; text-shadow: 0 0 4px #000, 0 0 8px #000; white-space: nowrap; }
+
+.res-grid.tex { grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 6px 14px; align-items: center; }
+.res-grid.tex .k { color: var(--muted); text-align: right; }
+.res-grid.tex .k .katex { color: var(--text); }
+.res-grid.tex .v { font-family: inherit; }
