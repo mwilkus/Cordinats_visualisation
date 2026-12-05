@@ -16,19 +16,6 @@
   const UNIT_CONE = new THREE.ConeGeometry(1, 1, 22, 1, false).translate(0, 0.5, 0);
   const YAXIS = V3(0, 1, 0);
 
-  CV.niceStep = function (span, target) {
-    const raw = span / (target || 8);
-    const p = Math.pow(10, Math.floor(Math.log10(raw)));
-    const m = raw / p;
-    return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
-  };
-  CV.fmtTick = function (v, step) {
-    if (Math.abs(v) < step * 1e-6) return '0';
-    if (Math.abs(v) >= 1e5 || step < 1e-4) return v.toExponential(1);
-    const dec = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
-    return v.toFixed(dec);
-  };
-
   /** Fast tube along a polyline (parallel-transport frames, O(n)). */
   function tubeGeometry(pts, radius, radial) {
     const n = pts.length;

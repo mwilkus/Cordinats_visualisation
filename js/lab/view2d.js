@@ -3,13 +3,6 @@
   'use strict';
   const CV = (window.CV = window.CV || {});
 
-  const GREEK_UNI = {
-    alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', iota: 'ι',
-    kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', upsilon: 'υ',
-    phi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', varphi: 'ϕ', vartheta: 'ϑ'
-  };
-  CV.uniName = n => GREEK_UNI[n] || n.replace(/_?(\d+)$/, (m, d) => d.split('').map(c => '₀₁₂₃₄₅₆₇₈₉'[+c]).join(''));
-
   const niceStep = span => CV.niceStep(span, 8);
 
   class View2D {

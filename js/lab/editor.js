@@ -2,23 +2,6 @@
 (function () {
   'use strict';
   const CV = (window.CV = window.CV || {});
-  const KEY = 'coordlab.custom.v1';
-
-  CV.store = {
-    load() {
-      try {
-        const s = localStorage.getItem(KEY);
-        const arr = s ? JSON.parse(s) : [];
-        return Array.isArray(arr) ? arr : [];
-      } catch (e) { return []; }
-    },
-    save(list) {
-      try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch (e) { return false; }
-    },
-    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
-  };
-
   /** Pretty-print a numeric bound, recognising simple multiples of pi. */
   CV.fmtBound = function (v) {
     if (typeof v === 'string') return v;

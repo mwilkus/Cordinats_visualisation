@@ -608,55 +608,12 @@
       return { h, e };
     }
 
+    /** Christoffel symbols from the symbolic metric (shared metric-only code in core/tensor.js). */
     async _symChristoffel(onProgress) {
-      const n = this.n;
       const basic = await this.symbolic('basic');
       const ctx = { names: this.names, samples: this._samples(7, 777), maxLen: 1400 };
-      const simp = node => CV.simplifyVerified(node, ctx);
-      const tick = () => new Promise(r => setTimeout(r, 0));
-      const { g, gi } = basic;
-      // derivatives of the metric
-      const dg = g.map(row => row.map(e => this.cnames.map(c =>
-        CV.isZeroNode(e) ? CV.ZERO : math.derivative(e, c, { simplify: false }))));
-      const str = nd => '(' + nd.toString() + ')';
-      // first kind: G1[l][i][j] = 1/2 (d_i g_jl + d_j g_il - d_l g_ij)
-      const G1 = [];
-      for (let l = 0; l < n; l++) {
-        G1.push([]);
-        for (let i = 0; i < n; i++) {
-          G1[l].push([]);
-          for (let j = 0; j < n; j++) {
-            const t = [];
-            if (!CV.isZeroNode(dg[j][l][i])) t.push('+' + str(dg[j][l][i]));
-            if (!CV.isZeroNode(dg[i][l][j])) t.push('+' + str(dg[i][l][j]));
-            if (!CV.isZeroNode(dg[i][j][l])) t.push('-' + str(dg[i][j][l]));
-            G1[l][i].push(t.length ? '(' + t.join('') + ')/2' : null);
-          }
-        }
-      }
-      const total = n * n * (n + 1) / 2;
-      let done = 0;
-      const G = [...Array(n)].map(() => [...Array(n)].map(() => new Array(n)));
-      for (let k = 0; k < n; k++) {
-        for (let i = 0; i < n; i++) {
-          for (let j = i; j < n; j++) {
-            const terms = [];
-            for (let l = 0; l < n; l++) {
-              if (CV.isZeroNode(gi[k][l]) || G1[l][i][j] === null) continue;
-              terms.push(str(gi[k][l]) + '*' + G1[l][i][j]);
-            }
-            let node = CV.ZERO;
-            if (terms.length) {
-              try { node = simp(math.parse(terms.join('+'))); } catch (e) { node = math.parse(terms.join('+')); }
-            }
-            G[k][i][j] = G[k][j][i] = node;
-            done++;
-            if (onProgress) onProgress(done / total, 'Christoffel symbols');
-            await tick();
-          }
-        }
-      }
-      return { Gamma: G };
+      const { Gamma } = await CV.tensor.christoffelSym({ g: basic.g, gi: basic.gi, cnames: this.cnames, ctx, onProgress });
+      return { Gamma };
     }
   }
 
