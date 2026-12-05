@@ -154,21 +154,79 @@
         sp.n > 2 ? st.point.filter((_, i) => i !== a && i !== b).join(',') : ''].join('|');
       const view = [this.k, this.cx, this.cy, this.w, this.h].join('|');
       const fresh = this._bg && this._bgContent === content && this._bgViewKey === view;
+      const dom = this._domainPath(st);
+      let draw = null;
       if (!fresh) {
         if (this._bg && this._bgView) {
           // show the previous image moved/scaled to the new view while the new one is computed
           const o = this._bgView, f = this.k / o.k;
-          c.imageSmoothingEnabled = true;
-          c.drawImage(this._bg, this.cx - o.cx * f, this.cy - o.cy * f, o.w * f, o.h * f);
+          draw = () => c.drawImage(this._bg, this.cx - o.cx * f, this.cy - o.cy * f, o.w * f, o.h * f);
         }
         clearTimeout(this._bgTimer);
         const delay = this._bg ? 140 : 0;
         const job = () => { this._computeBackground(st, content, view); this.request(); };
-        if (delay) this._bgTimer = setTimeout(job, delay); else job();
-        if (delay) return;
+        if (delay) this._bgTimer = setTimeout(job, delay); else { job(); draw = null; }
       }
-      c.imageSmoothingEnabled = true;
-      c.drawImage(this._bg, 0, 0, this.w, this.h);
+      if (!draw && this._bg && this._bgContent === content) draw = () => c.drawImage(this._bg, 0, 0, this.w, this.h);
+      // the curvature image is smooth but coarse: clip it to the exact outline of the domain
+      if (draw) {
+        c.save();
+        if (dom) c.clip(dom);
+        c.imageSmoothingEnabled = true;
+        draw();
+        c.restore();
+      }
+      if (dom) {
+        c.save();
+        const out = new Path2D();
+        out.rect(0, 0, this.w, this.h);
+        out.addPath(dom);
+        c.fillStyle = 'rgba(5,7,11,0.62)';
+        c.fill(out, 'evenodd');
+        c.strokeStyle = 'rgba(160,170,195,0.35)'; c.lineWidth = 1;
+        c.stroke(dom);
+        c.restore();
+      }
+    }
+
+    /** Outline of the coordinate domain of the displayed pair, as a screen-space Path2D
+        (the image of the boundary of the coordinate rectangle); null if it covers the view. */
+    _domainPath(st) {
+      const sp = this.space, [a, b] = st.axes;
+      const vis = this._visRangesRaw(st);
+      const bounds = [a, b].map((idx, t) => {
+        const [lo, hi] = sp.range(idx);
+        const span = Math.max(1e-9, vis[t][1] - vis[t][0]);
+        return [Number.isFinite(lo) ? lo : vis[t][0] - span, Number.isFinite(hi) ? hi : vis[t][1] + span, Number.isFinite(lo) || Number.isFinite(hi)];
+      });
+      if (!bounds[0][2] && !bounds[1][2]) return null;
+      const [A0, A1] = bounds[0], [B0, B1] = bounds[1];
+      const M = 240;
+      const path = new Path2D();
+      let first = true;
+      const put = (ua, ub) => {
+        const sc = this.toScreen(this.toPlane(ua, ub, st));
+        const x = Math.max(-1e5, Math.min(1e5, sc[0])), y = Math.max(-1e5, Math.min(1e5, sc[1]));
+        if (first) { path.moveTo(x, y); first = false; } else path.lineTo(x, y);
+      };
+      for (let q = 0; q <= M; q++) put(A0, B0 + (B1 - B0) * q / M);
+      for (let q = 0; q <= M; q++) put(A0 + (A1 - A0) * q / M, B1);
+      for (let q = 0; q <= M; q++) put(A1, B1 - (B1 - B0) * q / M);
+      for (let q = 0; q <= M; q++) put(A1 - (A1 - A0) * q / M, B0);
+      path.closePath();
+      return path;
+    }
+
+    /** Coordinate ranges spanned by the view (not clipped to the domain). */
+    _visRangesRaw(st) {
+      const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+      const N = 16;
+      for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+        const p = this.toWorld(this.w * i / N, this.h * j / N);
+        const q = this.fromPlane(p[0], p[1], st);
+        for (let t = 0; t < 2; t++) { lo[t] = Math.min(lo[t], q[t]); hi[t] = Math.max(hi[t], q[t]); }
+      }
+      return [[lo[0], hi[0]], [lo[1], hi[1]]];
     }
 
     _computeBackground(stIn, content, view) {
@@ -176,7 +234,7 @@
       const sp = this.space;
       const mode = st.bg;
       const [a, b] = st.axes;
-      const cell = sp.n === 2 ? 5 : 12;
+      const cell = sp.n === 2 ? 4 : 8;
       const W = Math.ceil(this.w / cell), H = Math.ceil(this.h / cell);
       if (!this._bg) this._bg = document.createElement('canvas');
       this._bg.width = W; this._bg.height = H;
@@ -184,6 +242,7 @@
       const img = bc.createImageData(W, H);
       const vals = new Float64Array(W * H);
       const inside = new Uint8Array(W * H);
+      const clamped = new Uint8Array(W * H);
       const u = st.point.slice();
       const kre = mode === 'kretschmann';
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
@@ -192,7 +251,17 @@
         u[a] = q[0]; u[b] = q[1];
         const id = j * W + i;
         vals[id] = NaN;
-        if (!sp.inDomain(u)) continue;
+        if (!sp.inDomain(u)) {
+          // just outside: use the nearest domain point so the smoothed colours reach the edge
+          for (const t of [a, b]) {
+            if (sp.coords[t].periodic) continue;
+            const [lo, hi] = sp.range(t);
+            const span = Number.isFinite(hi - lo) ? hi - lo : 1;
+            const eps = 2e-3 * span;
+            u[t] = Math.min(hi - eps, Math.max(lo + eps, u[t]));
+          }
+          clamped[id] = 1;
+        }
         inside[id] = 1;
         if (mode === 'none') continue;
         const r = sp.metric.at(u, kre ? { kretschmann: true } : null);
@@ -201,16 +270,23 @@
       let scale = 0, lo = Infinity, hi = -Infinity;
       if (mode !== 'none') {
         const abs = [];
-        vals.forEach(v => { if (Number.isFinite(v)) { abs.push(Math.abs(v)); lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+        vals.forEach((v, id) => { if (Number.isFinite(v) && !clamped[id]) { abs.push(Math.abs(v)); lo = Math.min(lo, v); hi = Math.max(hi, v); } });
         scale = CV.quantile(abs, 0.95);
+        if (kre) {
+          // Kretschmann spans orders of magnitude (r^-6): colour by its logarithm
+          const pos = abs.filter(v => v > 0);
+          this._klo = CV.quantile(pos, 0.02); this._khi = CV.quantile(pos, 0.995);
+        }
         if (!(scale > 1e-12 * Math.max(1, CV.quantile(abs, 1) || 0))) scale = 0;
       }
       for (let id = 0; id < W * H; id++) {
         let r = 0, g = 0, bl = 0, al = 0;
-        if (!inside[id]) { r = 6; g = 8; bl = 12; al = 160; } else if (mode !== 'none' && Number.isFinite(vals[id])) {
+        if (inside[id] && mode !== 'none' && Number.isFinite(vals[id])) {
           const t = scale > 0 ? vals[id] / scale : 0;
           if (kre) {
-            const cc = CV.seqRGB(Math.min(1, Math.abs(t)));
+            const lo = this._klo, hi = this._khi;
+            const tl = hi > lo && lo > 0 ? Math.log(Math.max(lo, Math.abs(vals[id])) / lo) / Math.log(hi / lo) : 0;
+            const cc = CV.seqRGB(Math.min(1, tl));
             r = cc[0]; g = cc[1]; bl = cc[2]; al = 130;
           } else {
             const cc = CV.curvRGB(t);
@@ -222,7 +298,7 @@
       bc.putImageData(img, 0, 0);
       this._bgContent = content; this._bgViewKey = view;
       this._bgView = { k: this.k, cx: this.cx, cy: this.cy, w: this.w, h: this.h };
-      this.bgInfo = { mode, scale, lo, hi };
+      this.bgInfo = { mode, scale, lo, hi, klo: this._klo, khi: this._khi };
       if (this.cb.onBgInfo) this.cb.onBgInfo(this.bgInfo);
     }
 

@@ -419,7 +419,7 @@
       const name = bgInfo.mode === 'K' ? 'K' : bgInfo.mode === 'scalar' ? 'R' : 'R_{abcd}R^{abcd}';
       if (!(bgInfo.scale > 0)) html = '<div class="lg-t">' + texStr(name) + ' background</div><div class="ticks"><span>= 0 in the whole view</span></div>';
       else if (bgInfo.mode === 'kretschmann') {
-        html = '<div class="lg-t">' + texStr(name) + ' background</div><div class="bar" style="background:' + CV.seqCSS() + '"></div><div class="ticks"><span>0</span><span>≥ ' + p3(bgInfo.scale) + '</span></div>';
+        html = '<div class="lg-t">' + texStr(name) + ' background (log scale)</div><div class="bar" style="background:' + CV.seqCSS() + '"></div><div class="ticks"><span>≤ ' + p3(bgInfo.klo) + '</span><span>≥ ' + p3(bgInfo.khi) + '</span></div>';
       } else {
         html = '<div class="lg-t">' + texStr(name) + ' background</div><div class="bar" style="background:' + CV.curvCSS() + '"></div>' +
           '<div class="ticks"><span>≤ −' + p3(bgInfo.scale) + '</span><span>0</span><span>≥ ' + p3(bgInfo.scale) + '</span></div>';
