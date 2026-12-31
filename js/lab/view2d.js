@@ -186,15 +186,17 @@
       }
 
       // point
-      c.beginPath(); c.arc(px, py, 11, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,0.12)'; c.fill();
-      c.beginPath(); c.arc(px, py, 5.5, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill();
-      c.lineWidth = 2; c.strokeStyle = '#0b0e14'; c.stroke();
-      if (st.labels) {
-        c.font = 'italic 600 15px "STIX Two Math", "Cambria Math", "Latin Modern Math", "Times New Roman", serif';
-        c.fillStyle = '#fff';
-        c.shadowColor = '#000'; c.shadowBlur = 4;
-        c.fillText('P', px - 18, py + 18);
-        c.shadowBlur = 0;
+      if (st.showPoint !== false) {
+        c.beginPath(); c.arc(px, py, 11, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,0.12)'; c.fill();
+        c.beginPath(); c.arc(px, py, 5.5, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill();
+        c.lineWidth = 2; c.strokeStyle = '#0b0e14'; c.stroke();
+        if (st.labels) {
+          c.font = 'italic 600 15px "STIX Two Math", "Cambria Math", "Latin Modern Math", "Times New Roman", serif';
+          c.fillStyle = '#fff';
+          c.shadowColor = '#000'; c.shadowBlur = 4;
+          c.fillText('P', px - 18, py + 18);
+          c.shadowBlur = 0;
+        }
       }
     }
 
@@ -593,6 +595,7 @@
       let mode = null, last = null;
       const pos = ev => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
       const nearP = p => {
+        if (this.cb.getState().showPoint === false) return false;
         const f = this.lastFrame;
         if (!f || !f.x.every(Number.isFinite)) return false;
         const s = this.toScreen(f.x[0], f.x[1]);

@@ -834,11 +834,12 @@
       const S = this.size;
       const P = V3(f.x[0], f.x[1], f.x[2]);
       const okP = f.x.every(Number.isFinite);
-      this.pointMesh.visible = this.pointHalo.visible = okP;
+      const showP = okP && state.showPoint !== false;
+      this.pointMesh.visible = this.pointHalo.visible = showP;
       this.pointMesh.position.copy(P); this.pointMesh.scale.setScalar(S * 1.25);
       this.pointHalo.position.copy(P); this.pointHalo.scale.setScalar(S * 2.6);
       this.pLabel.pos.copy(P).add(V3(0, 0, S * 4.5));
-      this.pLabel.on = okP && state.labels;
+      this.pLabel.on = showP && state.labels;
 
       const cap = this.R * 400; // only guards against singular (huge) vectors
       const vecOf = (arr, unit) => {

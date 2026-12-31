@@ -24,7 +24,7 @@
 
   const state = {
     sysId: null, sys: null,
-    consts: [0, 0, 0], surfOn: [true, true, true], point: [0, 0, 0], snap: true,
+    consts: [0, 0, 0], surfOn: [true, true, true], point: [0, 0, 0], snap: true, showPoint: true,
     showCov: true, showCon: true, showPhys: false, vecScale: 1, labels: true,
     showCurves: true, showGrid: true, showAxes: true, wire: true, opacity: 0.34, viewR: 3.5, gridOpacity: 0.35,
     vis: [[0, 1], [0, 1], [0, 1]],
@@ -1296,6 +1296,7 @@
     bindToggle('t-con', v => { state.showCon = v; invalidate({ frame: true }); });
     bindToggle('t-phys', v => { state.showPhys = v; invalidate({ frame: true }); });
     bindToggle('t-labels', v => { state.labels = v; invalidate({ frame: true }); });
+    bindToggle('t-point', v => { state.showPoint = v; invalidate({ frame: true }); });
     bindToggle('t-snap', v => {
       state.snap = v;
       $('snap-hint').textContent = v
