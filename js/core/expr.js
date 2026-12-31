@@ -57,7 +57,14 @@
           case 'subtract': return '(' + a[0] + '-' + a[1] + ')';
           case 'multiply': return '(' + a.join('*') + ')';
           case 'divide': return '(' + a[0] + '/' + a[1] + ')';
-          case 'pow': return 'Math.pow(' + a[0] + ',' + a[1] + ')';
+          case 'pow': {
+            const ex = node.args[1];
+            if (ex.type === 'ConstantNode' && ex.value === 2) return 'H.square(' + a[0] + ')';
+            if (ex.type === 'ConstantNode' && ex.value === 3) return 'H.cube(' + a[0] + ')';
+            if (ex.type === 'ConstantNode' && ex.value === 1) return a[0];
+            if (ex.type === 'ConstantNode' && ex.value === 0) return '1';
+            return 'Math.pow(' + a[0] + ',' + a[1] + ')';
+          }
           case 'unaryMinus': return '(-' + a[0] + ')';
           case 'unaryPlus': return '(+' + a[0] + ')';
           case 'mod': return '(' + a[0] + '%' + a[1] + ')';
@@ -128,8 +135,79 @@
   }
 
   const ZERO = new math.ConstantNode(0);
+  const ONE = new math.ConstantNode(1);
   CV.ZERO = ZERO;
   CV.isZeroNode = n => n && n.type === 'ConstantNode' && n.value === 0;
+  const isConst = (n, v) => n && n.type === 'ConstantNode' && typeof n.value === 'number' && (v === undefined || n.value === v);
+
+  /** Fast structural AST cleaner: folds constants and eliminates 0+x, 0*x, 1*x, x^0, x^1, --x, etc.
+      Orders of magnitude faster than math.simplify and safe before/after math.derivative(..., {simplify:false}). */
+  function cleanNode(node) {
+    if (!node) return ZERO;
+    if (node.type === 'ParenthesisNode') return cleanNode(node.content);
+    if (node.type === 'ConstantNode' || node.type === 'SymbolNode') return node;
+    if (node.type === 'FunctionNode') {
+      const args = node.args.map(cleanNode);
+      return new math.FunctionNode(node.fn, args);
+    }
+    if (node.type === 'OperatorNode') {
+      const args = node.args.map(cleanNode);
+      if (node.fn === 'unaryPlus') return args[0];
+      if (node.fn === 'unaryMinus') {
+        const a = args[0];
+        if (isConst(a)) return a.value === 0 ? ZERO : new math.ConstantNode(-a.value);
+        if (a.type === 'OperatorNode' && a.fn === 'unaryMinus') return a.args[0];
+        return new math.OperatorNode('-', 'unaryMinus', [a]);
+      }
+      if (node.fn === 'add') {
+        const [a, b] = args;
+        if (isConst(a, 0)) return b;
+        if (isConst(b, 0)) return a;
+        if (isConst(a) && isConst(b)) return new math.ConstantNode(a.value + b.value);
+        return new math.OperatorNode('+', 'add', [a, b]);
+      }
+      if (node.fn === 'subtract') {
+        const [a, b] = args;
+        if (isConst(b, 0)) return a;
+        if (isConst(a, 0)) return cleanNode(new math.OperatorNode('-', 'unaryMinus', [b]));
+        if (isConst(a) && isConst(b)) return new math.ConstantNode(a.value - b.value);
+        return new math.OperatorNode('-', 'subtract', [a, b]);
+      }
+      if (node.fn === 'multiply') {
+        const [a, b] = args;
+        if (isConst(a, 0) || isConst(b, 0)) return ZERO;
+        if (isConst(a, 1)) return b;
+        if (isConst(b, 1)) return a;
+        if (isConst(a, -1)) return cleanNode(new math.OperatorNode('-', 'unaryMinus', [b]));
+        if (isConst(b, -1)) return cleanNode(new math.OperatorNode('-', 'unaryMinus', [a]));
+        if (isConst(a) && isConst(b)) return new math.ConstantNode(a.value * b.value);
+        return new math.OperatorNode('*', 'multiply', [a, b]);
+      }
+      if (node.fn === 'divide') {
+        const [a, b] = args;
+        if (isConst(a, 0)) return ZERO;
+        if (isConst(b, 1)) return a;
+        if (isConst(b, -1)) return cleanNode(new math.OperatorNode('-', 'unaryMinus', [a]));
+        if (isConst(a) && isConst(b) && b.value !== 0) return new math.ConstantNode(a.value / b.value);
+        return new math.OperatorNode('/', 'divide', [a, b]);
+      }
+      if (node.fn === 'pow') {
+        const [a, b] = args;
+        if (isConst(b, 0)) return ONE;
+        if (isConst(b, 1)) return a;
+        if (isConst(a, 0) && isConst(b) && b.value > 0) return ZERO;
+        if (isConst(a, 1)) return ONE;
+        if (isConst(a) && isConst(b)) {
+          const v = Math.pow(a.value, b.value);
+          if (Number.isFinite(v)) return new math.ConstantNode(v);
+        }
+        return new math.OperatorNode('^', 'pow', [a, b]);
+      }
+      return new math.OperatorNode(node.op, node.fn, args);
+    }
+    return node.map(cleanNode);
+  }
+  CV.cleanNode = cleanNode;
 
   function hasFn(str, re) { return re.test(str); }
 

@@ -24,18 +24,23 @@
   CV.PRINC_COLORS = ['#fb923c', '#c084fc']; // principal directions (curvRGB lives in core/util.js)
 
   /** Fast K and H at u on the surface u^k = const (used per vertex for colouring). */
+  const OTHERS = [[1, 2], [0, 2], [0, 1]];
   CV.surfaceCurvFast = function (sys, u, k) {
     const d = sys.rawDiff(u);
-    const [i, j] = CV.surfOthers(k);
-    const Ei = [d[i], d[3 + i], d[6 + i]], Ej = [d[j], d[3 + j], d[6 + j]];
-    const dd = (a, p, q) => (q >= p ? d[9 + a * 9 + p * 3 + q] : d[9 + a * 9 + q * 3 + p]);
-    const C = cross(Ei, Ej);
-    const a11 = dot(Ei, Ei), a12 = dot(Ei, Ej), a22 = dot(Ej, Ej);
+    const pair = OTHERS[k], i = pair[0], j = pair[1];
+    const eix = d[i], eiy = d[3 + i], eiz = d[6 + i];
+    const ejx = d[j], ejy = d[3 + j], ejz = d[6 + j];
+    const cx = eiy * ejz - eiz * ejy, cy = eiz * ejx - eix * ejz, cz = eix * ejy - eiy * ejx;
+    const a11 = eix * eix + eiy * eiy + eiz * eiz;
+    const a12 = eix * ejx + eiy * ejy + eiz * ejz;
+    const a22 = ejx * ejx + ejy * ejy + ejz * ejz;
     const A = a11 * a22 - a12 * a12;
     if (!(A > 0)) return { K: NaN, H: NaN };
-    const L = Math.sqrt(A);
-    const bb = (p, q) => (C[0] * dd(0, p, q) + C[1] * dd(1, p, q) + C[2] * dd(2, p, q)) / L;
-    const b11 = bb(i, i), b12 = bb(i, j), b22 = bb(j, j);
+    const invL = 1 / Math.sqrt(A);
+    const ii = i * 3 + i, ij = j >= i ? i * 3 + j : j * 3 + i, jj = j * 3 + j;
+    const b11 = (cx * d[9 + ii] + cy * d[18 + ii] + cz * d[27 + ii]) * invL;
+    const b12 = (cx * d[9 + ij] + cy * d[18 + ij] + cz * d[27 + ij]) * invL;
+    const b22 = (cx * d[9 + jj] + cy * d[18 + jj] + cz * d[27 + jj]) * invL;
     return { K: (b11 * b22 - b12 * b12) / A, H: (a22 * b11 - 2 * a12 * b12 + a11 * b22) / (2 * A) };
   };
 

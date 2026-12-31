@@ -62,6 +62,30 @@ const C = Math.cosh, Sh = Math.sinh;
     const g = CV.geo.geodesic(s, [0.3, 0.6], fr[0].map((x, i) => 0.6 * x + 0.8 * fr[1][i]), 6, []);
     const c = CV.curves.analyse(s, { type: 'geo', geo: g });
     near(CV.curves.at(c, 0.5).frame.kg, 0, 1e-6, 'computed geodesic has kg = 0'); }
+  // curvature vectors are drawn to scale (unit vector = length 1), cut above ARROW_CAP
+  { const A = CV.curves.arrowLen, cap = CV.curves.ARROW_CAP;
+    near(A(0.4).len, 0.4, 1e-12, 'to scale: kg = 0.4 -> 0.4 of u'); check(!A(0.4).cut, 'kg = 0.4 not cut');
+    near(A(-1.7).len, 1.7, 1e-12, 'to scale: sign is the direction, length |k|');
+    near(A(cap * 5).len, cap, 1e-12, 'large k cut at the cap'); check(A(cap * 5).cut, 'large k flagged as cut');
+    near(A(NaN).len, 0, 0, 'NaN -> no arrow'); }
+  // both fundamental forms of embedded surfaces (numeric, and symbolic against numeric)
+  { const s = space('sphere'); const f = s.forms([1, 0.4]);
+    near(f.a[0][0], 1, 1e-12, 'sphere I: a11'); near(f.a[1][1], Math.sin(1) ** 2, 1e-12, 'sphere I: a22');
+    near(Math.abs(f.b[0][0]), 1, 1e-12, 'sphere II: |b11| = a'); near(Math.abs(f.b[1][1]), Math.sin(1) ** 2, 1e-12, 'sphere II: |b22|');
+    near(f.K, 1, 1e-12, 'sphere K = b/a'); near(Math.abs(f.H), 1, 1e-12, 'sphere |H| = 1/a'); near(f.k1 - f.k2, 0, 1e-6, 'sphere umbilic'); }
+  { const s = space('cylinder'); const f = s.forms([0.5, 0.2]);
+    near(f.K, 0, 1e-12, 'cylinder K = 0'); near(Math.abs(f.H), 0.5, 1e-12, 'cylinder |H| = 1/2a'); near(f.b[1][1], 0, 1e-12, 'cylinder ruling: b22 = 0'); }
+  for (const def of CV.INTRINSIC_SPACES.filter(d => d.embed)) {
+    const s = new CV.Space(def); const u = s.defaultPoint(); const f = s.forms(u);
+    if (!f.ok) continue;
+    near(f.K, s.metric.gaussK(u), 1e-7, 'Theorema Egregium b/a = R1212/a ' + def.id);
+    const F = await s.symbolic('forms');
+    const V = u.concat(s.pvals);
+    const ev = nd => CV.compileNode(nd, s.names)(V);
+    for (let p = 0; p < 2; p++) for (let q = 0; q < 2; q++) near(ev(F.b[p][q]), f.b[p][q], 1e-7, 'symbolic b' + (p + 1) + (q + 1) + ' ' + def.id);
+    F.N.forEach((nd, ax) => near(ev(nd), f.N[ax], 1e-7, 'symbolic N ' + def.id));
+    near(ev(F.K), f.K, 1e-7, 'symbolic K from II ' + def.id); near(ev(F.H), f.H, 1e-7, 'symbolic H ' + def.id);
+  }
   // every preset: symbolic curvature finishes and agrees numerically
   for (const def of CV.INTRINSIC_SPACES) {
     const s = new CV.Space(def);

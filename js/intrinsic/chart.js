@@ -144,25 +144,31 @@
     /** Visible coordinate ranges of the two displayed coordinates. */
     _visRanges(st) {
       const sp = this.space, [a, b] = st.axes;
-      const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
-      const N = 24;
-      for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
-        const p = this.toWorld(this.w * i / N, this.h * j / N);
-        const q = this.fromPlane(p[0], p[1], st);
-        for (let t = 0; t < 2; t++) { lo[t] = Math.min(lo[t], q[t]); hi[t] = Math.max(hi[t], q[t]); }
-      }
-      if (this.polar(st)) {
-        // the origin may be inside the view: radius from 0; full angle range
+      let lo0, hi0, lo1, hi1;
+      if (!this.polar(st)) {
+        const p0 = this.toWorld(0, this.h), p1 = this.toWorld(this.w, 0);
+        lo0 = p0[0]; hi0 = p1[0]; lo1 = p0[1]; hi1 = p1[1];
+      } else {
+        lo0 = Infinity; hi0 = -Infinity;
+        const N = 16;
+        const check = (sx, sy) => {
+          const p = this.toWorld(sx, sy);
+          const r = Math.hypot(p[0], p[1]);
+          if (r < lo0) lo0 = r;
+          if (r > hi0) hi0 = r;
+        };
+        for (let i = 0; i <= N; i++) {
+          const t = i / N;
+          check(this.w * t, 0); check(this.w * t, this.h);
+          check(0, this.h * t); check(this.w, this.h * t);
+        }
         const o = this.toScreen([0, 0]);
-        if (o[0] >= 0 && o[0] <= this.w && o[1] >= 0 && o[1] <= this.h) lo[0] = 0;
+        if (o[0] >= 0 && o[0] <= this.w && o[1] >= 0 && o[1] <= this.h) lo0 = 0;
         const [blo, bhi] = sp.sampleRange(b);
-        lo[1] = blo; hi[1] = bhi;
+        lo1 = blo; hi1 = bhi;
       }
-      const clip = (t, idx) => {
-        const [dlo, dhi] = sp.range(idx);
-        return [Math.max(lo[t], dlo), Math.min(hi[t], dhi)];
-      };
-      return [clip(0, a), clip(1, b)];
+      const [da0, da1] = sp.range(a), [db0, db1] = sp.range(b);
+      return [[Math.max(lo0, da0), Math.min(hi0, da1)], [Math.max(lo1, db0), Math.min(hi1, db1)]];
     }
 
     _drawBackground(st) {
@@ -176,11 +182,11 @@
       const fresh = this._bg && this._bgContent === content && this._bgViewKey === view;
       const dom = this._domainPath(st);
       if (!fresh && this._bgWant !== content + '#' + view) {
-        // (re)start the progressive computation; view changes wait for a short pause (panning)
+        // (re)start the progressive computation; view changes and active slider drags wait for a short pause
         this._bgWant = content + '#' + view;
         clearTimeout(this._bgTimer);
         this._bgToken = (this._bgToken || 0) + 1;
-        const delay = this._bg && this._bgContent === content ? 90 : 0;
+        const delay = st.fast ? 110 : (this._bg && this._bgContent === content ? 90 : 0);
         this._bgTimer = setTimeout(() => this._runBackground(content, view), delay);
       }
       if (this._bg && this._bgView) {
@@ -268,7 +274,10 @@
           });
           return;
         }
-        if (++pass < cells.length) { init(); setTimeout(step, 0); return; }
+        if (++pass < cells.length) {
+          if (this.cb.getState().fast) return;
+          init(); setTimeout(step, 0); return;
+        }
         if (wantSym) {
           sp.symbolic('curvature').then(() => {
             if (this.space === sp && sp.curvatureFn(mode).symbolic) { this._bgWant = null; this._bgContent = null; this.request(); }
@@ -331,8 +340,16 @@
       });
       if (!bounds[0][2] && !bounds[1][2]) return null;
       const [A0, A1] = bounds[0], [B0, B1] = bounds[1];
-      const M = 240;
       const path = new Path2D();
+      if (!this.polar(st)) {
+        const s0 = this.toScreen([A0, B0]), s1 = this.toScreen([A1, B1]);
+        const cl = v => Math.max(-1e5, Math.min(1e5, v));
+        const x0 = cl(s0[0]), y0 = cl(s0[1]), x1 = cl(s1[0]), y1 = cl(s1[1]);
+        path.moveTo(x0, y0); path.lineTo(x0, y1); path.lineTo(x1, y1); path.lineTo(x1, y0);
+        path.closePath();
+        return path;
+      }
+      const M = 120;
       let first = true;
       const put = (ua, ub) => {
         const sc = this.toScreen(this.toPlane(ua, ub, st));
@@ -349,33 +366,58 @@
 
     /** Coordinate ranges spanned by the view (not clipped to the domain). */
     _visRangesRaw(st) {
-      const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
-      const N = 16;
-      for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
-        const p = this.toWorld(this.w * i / N, this.h * j / N);
-        const q = this.fromPlane(p[0], p[1], st);
-        for (let t = 0; t < 2; t++) { lo[t] = Math.min(lo[t], q[t]); hi[t] = Math.max(hi[t], q[t]); }
+      if (!this.polar(st)) {
+        const p0 = this.toWorld(0, this.h), p1 = this.toWorld(this.w, 0);
+        return [[p0[0], p1[0]], [p0[1], p1[1]]];
       }
-      return [[lo[0], hi[0]], [lo[1], hi[1]]];
+      let lo0 = Infinity, hi0 = -Infinity, lo1 = Infinity, hi1 = -Infinity;
+      const N = 16;
+      const check = (sx, sy) => {
+        const p = this.toWorld(sx, sy);
+        const q = this.fromPlane(p[0], p[1], st);
+        if (q[0] < lo0) lo0 = q[0]; if (q[0] > hi0) hi0 = q[0];
+        if (q[1] < lo1) lo1 = q[1]; if (q[1] > hi1) hi1 = q[1];
+      };
+      for (let i = 0; i <= N; i++) {
+        const t = i / N;
+        check(this.w * t, 0); check(this.w * t, this.h);
+        check(0, this.h * t); check(this.w, this.h * t);
+      }
+      return [[lo0, hi0], [lo1, hi1]];
     }
 
     _polyline(pts, st, color, width, dash) {
-      const c = this.ctx;
+      const c = this.ctx, sp = this.space;
+      const [a, b] = st.axes;
+      const perA = !!sp.coords[a].periodic, perB = !!sp.coords[b].periodic;
+      const rA = perA ? sp.range(a) : null, rB = perB ? sp.range(b) : null;
+      const wA = perA ? rA[1] - rA[0] : 0, wB = perB ? rB[1] - rB[0] : 0;
+      const polar = this.polar(st);
+      const jumpLim = Math.max(this.w, this.h) * 0.5;
       c.strokeStyle = color; c.lineWidth = width || 1; c.setLineDash(dash || []);
       c.beginPath();
-      let pen = false, prev = null, prevIdx = null;
-      const polar = this.polar(st);
-      for (const u of pts) {
-        const s = this.uToScreen(u, st);
-        const ok = s.every(Number.isFinite) && Math.abs(s[0]) < 1e5 && Math.abs(s[1]) < 1e5;
-        // break the line where it crosses the seam of a periodic coordinate (in the polar display the
-        // angle seam is invisible, so only a jump in the radius-like coordinate counts there)
-        const idx = this.wrapIndex(u, st);
-        const seam = prevIdx !== null && idx !== prevIdx && !(polar && idx.split(',')[0] === prevIdx.split(',')[0]);
-        prevIdx = idx;
-        if (!ok || seam || (prev && Math.hypot(s[0] - prev[0], s[1] - prev[1]) > Math.max(this.w, this.h) * 0.5)) { pen = false; prev = ok ? s : null; if (!ok) continue; }
-        if (!pen) { c.moveTo(s[0], s[1]); pen = true; } else c.lineTo(s[0], s[1]);
-        prev = s;
+      let pen = false, prevX = 0, prevY = 0, hasPrev = false;
+      let prevIa = 0, prevIb = 0, hasIdx = false;
+      for (let k = 0; k < pts.length; k++) {
+        const u = pts[k];
+        let ua = u[a], ub = u[b];
+        const ia = perA ? Math.floor((ua - rA[0]) / wA) : 0;
+        const ib = perB ? Math.floor((ub - rB[0]) / wB) : 0;
+        if (perA) ua = rA[0] + ((((ua - rA[0]) % wA) + wA) % wA);
+        if (perB) ub = rB[0] + ((((ub - rB[0]) % wB) + wB) % wB);
+        const px = polar ? ua * Math.cos(ub) : ua;
+        const py = polar ? ua * Math.sin(ub) : ub;
+        const sx = this.cx + px * this.k, sy = this.cy - py * this.k;
+        const ok = Number.isFinite(sx) && Number.isFinite(sy) && Math.abs(sx) < 1e5 && Math.abs(sy) < 1e5;
+        const seam = hasIdx && (ia !== prevIa || (!polar && ib !== prevIb));
+        prevIa = ia; prevIb = ib; hasIdx = true;
+        if (!ok || seam || (hasPrev && Math.hypot(sx - prevX, sy - prevY) > jumpLim)) {
+          pen = false;
+          if (!ok) { hasPrev = false; continue; }
+          prevX = sx; prevY = sy; hasPrev = true;
+        }
+        if (!pen) { c.moveTo(sx, sy); pen = true; } else c.lineTo(sx, sy);
+        prevX = sx; prevY = sy; hasPrev = true;
       }
       c.stroke();
       c.setLineDash([]);
@@ -384,32 +426,63 @@
     _drawGrid(st) {
       const sp = this.space, c = this.ctx, [a, b] = st.axes;
       const [ra, rb] = this._visRanges(st);
-      const P = st.point;
+      const polar = this.polar(st);
+      const monoFont = '10.5px ' + this._fonts().mono;
       const lines = (fixIdx, range, otherRange, fixT) => {
         if (!(range[1] > range[0]) || !(otherRange[1] > otherRange[0])) return;
         // aim for >= 55 px between labelled lines
-        const probe = (t) => { const u = P.slice(); u[fixIdx] = range[0] + (range[1] - range[0]) * t; u[fixT === 0 ? b : a] = (otherRange[0] + otherRange[1]) / 2; return this.uToScreen(u, st); };
         let px = 0;
-        for (let q = 0; q < 8; q++) { const p0 = probe(q / 8), p1 = probe((q + 1) / 8); if (p0.every(Number.isFinite) && p1.every(Number.isFinite)) px += Math.hypot(p1[0] - p0[0], p1[1] - p0[1]); }
+        const midO = (otherRange[0] + otherRange[1]) / 2;
+        if (!polar) {
+          px = (range[1] - range[0]) * this.k;
+        } else {
+          let lx = 0, ly = 0;
+          for (let q = 0; q <= 8; q++) {
+            const v = range[0] + (range[1] - range[0]) * q / 8;
+            const ua = fixT === 0 ? v : midO, ub = fixT === 0 ? midO : v;
+            const sx = this.cx + ua * Math.cos(ub) * this.k, sy = this.cy - ua * Math.sin(ub) * this.k;
+            if (q && Number.isFinite(sx) && Number.isFinite(sy) && Number.isFinite(lx) && Number.isFinite(ly)) px += Math.hypot(sx - lx, sy - ly);
+            lx = sx; ly = sy;
+          }
+        }
         const step = CV.niceStep(range[1] - range[0], Math.max(2, Math.min(12, px / 55)));
         const first = Math.ceil(range[0] / step) * step;
+        const straight = !polar || fixT === 1; // Cartesian lines or polar rays are straight
+        c.font = monoFont;
         for (let v = first, k = 0; v <= range[1] + 1e-9 && k < 200; v += step, k++) {
-          const pts = [];
-          const M = 160;
-          for (let s = 0; s <= M; s++) {
-            const w = otherRange[0] + (otherRange[1] - otherRange[0]) * s / M;
-            const u = P.slice();
-            u[fixIdx] = v; u[fixT === 0 ? b : a] = w;
-            pts.push(u);
-          }
           const major = Math.abs(Math.round(v / step) % 5) === 0;
-          this._polyline(pts, st, major ? COL.gridMajor : COL.grid, 1);
-          // tick label
-          const lp = pts[Math.round(M * (this.polar(st) && fixT === 1 ? 0.86 : 0.02))];
-          const s0 = this.uToScreen(lp, st);
-          if (s0.every(Number.isFinite)) {
-            c.fillStyle = COL.tick; c.font = '10.5px ' + this._fonts().mono;
-            c.fillText(CV.fmtTick(v, step), s0[0] + 3, s0[1] - 3);
+          c.strokeStyle = major ? COL.gridMajor : COL.grid;
+          c.lineWidth = 1;
+          c.beginPath();
+          let lx, ly;
+          if (straight) {
+            const u0a = fixT === 0 ? v : otherRange[0], u0b = fixT === 0 ? otherRange[0] : v;
+            const u1a = fixT === 0 ? v : otherRange[1], u1b = fixT === 0 ? otherRange[1] : v;
+            const p0 = this.toScreen(this.toPlane(u0a, u0b, st));
+            const p1 = this.toScreen(this.toPlane(u1a, u1b, st));
+            if (p0.every(Number.isFinite) && p1.every(Number.isFinite)) {
+              c.moveTo(p0[0], p0[1]); c.lineTo(p1[0], p1[1]);
+              c.stroke();
+              const f = polar ? 0.86 : 0.02;
+              lx = p0[0] + (p1[0] - p0[0]) * f; ly = p0[1] + (p1[1] - p0[1]) * f;
+            }
+          } else {
+            // polar constant-radius circle
+            const M = 96;
+            const r = v;
+            const w0 = otherRange[0], dw = (otherRange[1] - w0) / M;
+            for (let s = 0; s <= M; s++) {
+              const ang = w0 + dw * s;
+              const sx = this.cx + r * Math.cos(ang) * this.k, sy = this.cy - r * Math.sin(ang) * this.k;
+              if (s) c.lineTo(sx, sy); else c.moveTo(sx, sy);
+            }
+            c.stroke();
+            const ang = w0 + (otherRange[1] - w0) * 0.02;
+            lx = this.cx + r * Math.cos(ang) * this.k; ly = this.cy - r * Math.sin(ang) * this.k;
+          }
+          if (Number.isFinite(lx) && Number.isFinite(ly)) {
+            c.fillStyle = COL.tick;
+            c.fillText(CV.fmtTick(v, step), lx + 3, ly - 3);
           }
         }
       };
@@ -418,8 +491,8 @@
       // axis names
       c.fillStyle = '#a3acc0'; c.font = '600 12px ' + this._fonts().sans;
       const na = CV.uniName(sp.cnames[a]), nb = CV.uniName(sp.cnames[b]);
-      c.fillText(this.polar(st) ? nb + ' ↺   ' + na + ' = radius' : na + ' →', this.w - 120, this.h - 12);
-      if (!this.polar(st)) c.fillText(nb + ' ↑', 12, 18);
+      c.fillText(polar ? nb + ' ↺   ' + na + ' = radius' : na + ' →', this.w - 120, this.h - 12);
+      if (!polar) c.fillText(nb + ' ↑', 12, 18);
     }
 
     _fonts() {
@@ -481,7 +554,7 @@
     }
 
     /** Arrow at screen point s along the coordinate vector W (only its (a, b) components). */
-    _vecArrow(st, u, W, scale, color, dashed) {
+    _vecArrow(st, u, W, scale, color, dashed, maxPx) {
       const [a, b] = st.axes;
       const wa = this.wrapAB(u, st);
       const J = this.planeJac(wa[0], wa[1], st);
@@ -489,7 +562,7 @@
       const s0 = this.uToScreen(u, st);
       const v = [dp[0] * this.k * scale, -dp[1] * this.k * scale];
       // near a degenerate metric (cusp, horizon) coordinate components blow up: cap the drawn length
-      const L = Math.hypot(v[0], v[1]), cap = 90;
+      const L = Math.hypot(v[0], v[1]), cap = maxPx || 90;
       if (L > cap) { v[0] *= cap / L; v[1] *= cap / L; }
       this._arrow(s0, v, color, dashed);
     }
@@ -552,37 +625,63 @@
       this._vecArrow(st, L.pts[0].u, L.pts[0].W[0], sc, '#ffffff', true);
     }
 
-    /** The studied curve with T, u = n × T and the geodesic curvature vector κ(g)u at the marker. */
+    /** The studied curve with T, u = n × T and the geodesic curvature vector κ(g)u at the marker.
+        T and u are unit vectors and are both drawn UNIT px long; κ(g)u is drawn to the scale of u
+        (κ(g) · UNIT px), cut at ARROW_CAP · UNIT px with its value in the label. */
     _drawCurve(st, c, at) {
-      const C = CV.CURVE_COL;
+      const C = CV.CURVE_COL, UNIT = 36;
       this._polyline(c.pts.map(p => p.u), st, C.curve, 2.6);
       if (!at || !at.frame.ok) return;
       const f = at.frame;
       const s = this.uToScreen(f.u, st);
       const cx = this.ctx;
-      const sc = this._scaleFor(st, f.u, f.Tc, 56);
-      const scU = this._scaleFor(st, f.u, f.uc, 28);
+      const sc = this._scaleFor(st, f.u, f.Tc, UNIT);
+      const scU = this._scaleFor(st, f.u, f.uc, UNIT);
+      const kg = this.space.embedded ? f.kg : f.kgInt;
+      const kgA = CV.curves.arrowLen(kg);
+      const kgV = f.uc.map(x => x * Math.sign(kg));
+      const kgOn = kgA.len * UNIT > 1.5;
+      const capPx = (CV.curves.ARROW_CAP + 0.1) * UNIT;
+      // κ(g)u lies on u by definition: draw it first, u (dashed) on top stays visible
+      if (kgOn) this._vecArrow(st, f.u, kgV, scU * kgA.len, C.kg, false, capPx);
       this._vecArrow(st, f.u, f.Tc, sc, C.T);
       this._vecArrow(st, f.u, f.uc, scU, C.u, true);
-      const kg = this.space.embedded ? f.kg : f.kgInt;
-      const kgS = scU * 2.4 * Math.abs(kg) / (c.kref || 1);
-      if (Math.abs(kg) > 1e-9) this._vecArrow(st, f.u, f.uc.map(x => x * Math.sign(kg)), kgS, C.kg);
       cx.fillStyle = '#ffffff';
       cx.beginPath(); cx.arc(s[0], s[1], 4.5, 0, 2 * Math.PI); cx.fill();
       cx.font = '600 12px ' + this._fonts().sans;
-      const lab = (vec, k, text, color) => {
-        const [a, b] = st.axes, wa = this.wrapAB(f.u, st), J = this.planeJac(wa[0], wa[1], st);
-        const dp = [J[0][0] * vec[0] + J[0][1] * vec[1], J[1][0] * vec[0] + J[1][1] * vec[1]];
-        let v = [dp[0] * this.k * k, -dp[1] * this.k * k];
-        const Lv = Math.hypot(v[0], v[1]);
-        if (Lv > 90) v = v.map(x => x * 90 / Lv);
-        if (!(Lv > 3)) return;
-        cx.fillStyle = color; cx.fillText(text, s[0] + v[0] * 1.12 + 3, s[1] + v[1] * 1.12 + 4);
-        void a; void b;
+      // screen vector of a coordinate vector (capped like the arrows)
+      const scr = (vec, k) => {
+        const wa = this.wrapAB(f.u, st), J = this.planeJac(wa[0], wa[1], st);
+        const [a, b] = st.axes;
+        const dp = [J[0][0] * vec[a] + J[0][1] * vec[b], J[1][0] * vec[a] + J[1][1] * vec[b]];
+        const v = [dp[0] * this.k * k, -dp[1] * this.k * k];
+        const L = Math.hypot(v[0], v[1]);
+        return L > capPx ? v.map(x => x * capPx / L) : v;
       };
-      lab(f.Tc, sc, 'T', C.T);
-      lab(f.uc, scU, 'u', C.u);
-      if (Math.abs(kg) > 1e-9) lab(f.uc.map(x => x * Math.sign(kg)), kgS, 'κ(g) u', C.kg);
+      // text at point p, pushed away from it along the unit direction d (aligned so it never covers p)
+      const put = (text, p, d, color) => {
+        cx.textAlign = d[0] > 0.35 ? 'left' : d[0] < -0.35 ? 'right' : 'center';
+        cx.textBaseline = d[1] > 0.35 ? 'top' : d[1] < -0.35 ? 'bottom' : 'middle';
+        cx.fillStyle = color; cx.fillText(text, p[0] + d[0] * 7, p[1] + d[1] * 7);
+      };
+      const unit = v => { const L = Math.hypot(v[0], v[1]); return L > 0 ? v.map(x => x / L) : [0, 0]; };
+      const vT = scr(f.Tc, sc), vU = scr(f.uc, scU);
+      if (Math.hypot(...vT) > 1) put('T', [s[0] + vT[0], s[1] + vT[1]], unit(vT), C.T);
+      if (Math.hypot(...vU) > 1) {
+        // a longer κ(g)u continues past the tip of u along the same line: then label u from the side of T
+        const eU = unit(vU), tU = unit(vT);
+        const d = kgOn && kg > 0 && kgA.len > 0.8 ? (tU[0] || tU[1] ? tU : [-eU[1], eU[0]]) : eU;
+        put('u', [s[0] + vU[0] * (d === eU ? 1 : 0.75), s[1] + vU[1] * (d === eU ? 1 : 0.75)], d, C.u);
+      }
+      if (kgOn) {
+        // κ(g)u shares the line of u: its label goes beside the arrow's middle, on the side away from T
+        const vK = scr(kgV, scU * kgA.len), e = unit(vK);
+        let side = [-e[1], e[0]];
+        if (side[0] * vT[0] + side[1] * vT[1] > 0) side = side.map(x => -x);
+        const m = [s[0] + vK[0] * 0.5 + side[0] * 4, s[1] + vK[1] * 0.5 + side[1] * 4];
+        put(kgA.cut ? 'κ(g) u  (κ(g) = ' + kg.toPrecision(3) + ', cut)' : 'κ(g) u', m, side, C.kg);
+      }
+      cx.textAlign = 'start'; cx.textBaseline = 'alphabetic';
     }
 
     _drawPoint(st) {

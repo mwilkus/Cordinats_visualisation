@@ -242,16 +242,34 @@
       this.cnames = def.cnames.slice();
       this.pnames = (def.pnames || []).slice();
       this.names = this.cnames.concat(this.pnames);
-      const node = x => (typeof x === 'string' ? math.parse(x) : x);
-      this.gNodes = [...Array(n)].map((_, i) => [...Array(n)].map((__, j) => node(def.g[Math.min(i, j)][Math.max(i, j)])));
+      const node = x => CV.cleanNode(typeof x === 'string' ? math.parse(x) : x);
+      const gNodes = [...Array(n)].map((_, i) => [...Array(n)].map((__, j) => node(def.g[Math.min(i, j)][Math.max(i, j)])));
       const known = new Set(this.names);
-      this.gNodes.forEach(r => r.forEach(nd => CV.symbolsOf(nd).forEach(s => {
+      gNodes.forEach(r => r.forEach(nd => CV.symbolsOf(nd).forEach(s => {
         if (!known.has(s)) throw new Error('unknown symbol "' + s + '" in the metric');
       })));
+      this.pvals = zeros(this.pnames.length);
+      this._V = zeros(this.names.length);
+      // packed index of the pair (i<=j)
+      this._pi = [...Array(n)].map(() => zeros(n));
+      let c = 0;
+      for (let i = 0; i < n; i++) for (let j = i; j < n; j++) { this._pi[i][j] = this._pi[j][i] = c++; }
+      this._np = c;
+      // reusable scratch buffers for zero-allocation hot paths (geodesic / transport)
+      this._gBuf = [...Array(n)].map(() => zeros(n));
+      this._giBuf = [...Array(n)].map(() => zeros(n));
+      this._G1Buf = new Float64Array(n * n * n);
+      this._compile(gNodes);
+    }
+
+    /** Compile (or recompile, e.g. from simplified symbolic g) the numeric derivative evaluators. */
+    _compile(gNodes) {
+      const n = this.n;
+      this.gNodes = gNodes.map(r => r.map(nd => CV.cleanNode(nd)));
       const vm = CV.jsVarMap(this.names);
       const decl = this.names.map((nm, k) => 'const _v' + k + '=V[' + k + '];').join('');
       const js = nd => (isZ(nd) ? '0' : CV.toJS(nd, vm));
-      const d = (nd, c) => (isZ(nd) ? CV.ZERO : math.derivative(nd, c, { simplify: false }));
+      const d = (nd, c) => (isZ(nd) ? CV.ZERO : CV.cleanNode(math.derivative(nd, c, { simplify: false })));
       const p1 = [], p2 = [];
       // layout: g_ij (i<=j), then ∂_k g_ij
       for (let i = 0; i < n; i++) for (let j = i; j < n; j++) p1.push(js(this.gNodes[i][j]));
@@ -269,14 +287,9 @@
       this._f1 = new Function('H', 'return function(V){' + decl + 'return [' + p1.join(',') + '];}')(CV.H);
       this._f2 = new Function('H', 'return function(V){' + decl + 'return [' + p2.join(',') + '];}')(CV.H);
       /* eslint-enable no-new-func */
-      this.pvals = zeros(this.pnames.length);
-      this._V = zeros(this.names.length);
-      // packed index of the pair (i<=j)
-      this._pi = [...Array(n)].map(() => zeros(n));
-      let c = 0;
-      for (let i = 0; i < n; i++) for (let j = i; j < n; j++) { this._pi[i][j] = this._pi[j][i] = c++; }
-      this._np = c;
     }
+
+    recompile(gNodes) { this._compile(gNodes); }
 
     setParams(vals) { this.pvals = vals.slice(); }
 
@@ -322,43 +335,100 @@
       return { u: u.slice(), g, gi, dg, G1, Gamma: G, det: ok ? det(g) : NaN, ok };
     }
 
-    /** Gaussian curvature K = R_1212 / g of a 2D metric, without the bookkeeping of at() (hot loops). */
+    /** Fast zero-allocation Γ^k_ij writer into flat Float64Array Gout[(k*n+i)*n+j]. Returns ok. */
+    _gammaFlat(u, Gout) {
+      const n = this.n, P = this._pi, np = this._np;
+      const V = this._V;
+      for (let i = 0; i < n; i++) V[i] = u[i];
+      for (let k = 0; k < this.pvals.length; k++) V[n + k] = this.pvals[k];
+      const r = this._f1(V);
+      for (let q = 0; q < r.length; q++) if (!Number.isFinite(r[q])) return false;
+      if (n === 2) {
+        const g00 = r[0], g01 = r[1], g11 = r[2];
+        const D = g00 * g11 - g01 * g01;
+        if (!(Math.abs(D) > 0) || !Number.isFinite(D)) return false;
+        const i00 = g11 / D, i01 = -g01 / D, i11 = g00 / D;
+        if (!Number.isFinite(i00) || !Number.isFinite(i01) || !Number.isFinite(i11)) return false;
+        // r[3..8]: dg00/d0, dg00/d1, dg01/d0, dg01/d1, dg11/d0, dg11/d1
+        const d000 = r[3], d001 = r[4], d010 = r[5], d011 = r[6], d110 = r[7], d111 = r[8];
+        const c000 = 0.5 * d000;
+        const c001 = 0.5 * d001;
+        const c011 = d011 - 0.5 * d110;
+        const c100 = d010 - 0.5 * d001;
+        const c101 = 0.5 * d110;
+        const c111 = 0.5 * d111;
+        Gout[0] = i00 * c000 + i01 * c100;
+        Gout[1] = Gout[2] = i00 * c001 + i01 * c101;
+        Gout[3] = i00 * c011 + i01 * c111;
+        Gout[4] = i01 * c000 + i11 * c100;
+        Gout[5] = Gout[6] = i01 * c001 + i11 * c101;
+        Gout[7] = i01 * c011 + i11 * c111;
+        return true;
+      }
+      const g = this._gBuf;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g[i][j] = r[P[i][j]];
+      const gi = inv(g);
+      if (!gi) return false;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (!Number.isFinite(gi[i][j])) return false;
+      const G1 = this._G1Buf;
+      for (let l = 0; l < n; l++) for (let i = 0; i < n; i++) for (let j = i; j < n; j++) {
+        const v = 0.5 * (r[np + P[j][l] * n + i] + r[np + P[i][l] * n + j] - r[np + P[i][j] * n + l]);
+        G1[(l * n + i) * n + j] = G1[(l * n + j) * n + i] = v;
+      }
+      for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = i; j < n; j++) {
+        let sum = 0;
+        for (let l = 0; l < n; l++) sum += gi[k][l] * G1[(l * n + i) * n + j];
+        Gout[(k * n + i) * n + j] = Gout[(k * n + j) * n + i] = sum;
+      }
+      return true;
+    }
+
+    /** Gaussian curvature K = R_1212 / g of a 2D metric, flat scalar math (zero allocations). */
     gaussK(u) {
       if (this.n !== 2) return NaN;
       const V = this._fill(u);
       const r = this._f1(V), r2 = this._f2(V);
-      // packed: g00 g01 g11 | dg00/d0 dg00/d1 dg01/d0 dg01/d1 dg11/d0 dg11/d1 ; r2: per pair (00,01,11) x (00,01,11)
+      // packed: g00 g01 g11 | dg00/d0 dg00/d1 dg01/d0 dg01/d1 dg11/d0 dg11/d1
+      // r2: per pair (00,01,11) x (00,01,11)
       const g00 = r[0], g01 = r[1], g11 = r[2];
       const D = g00 * g11 - g01 * g01;
       if (!(Math.abs(D) > 0) || !Number.isFinite(D)) return NaN;
-      const d = (p, k) => r[3 + p * 2 + k]; // ∂_k g_pair
-      const dd = (p, k, l) => r2[p * 3 + (k === 0 ? (l === 0 ? 0 : 1) : (l === 0 ? 1 : 2))];
-      const pr = (i, j) => (i === j ? (i === 0 ? 0 : 2) : 1);
-      const gi = [[g11 / D, -g01 / D], [-g01 / D, g00 / D]];
-      const G1 = (l, i, j) => 0.5 * (d(pr(j, l), i) + d(pr(i, l), j) - d(pr(i, j), l));
-      const G = (k, i, j) => gi[k][0] * G1(0, i, j) + gi[k][1] * G1(1, i, j);
-      // ∂_m g^kl = -g^ka ∂_m g_ab g^bl ; ∂_m Γ^k_ij
-      const dgi = (m, k, l) => {
-        let sum = 0;
-        for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) sum += gi[k][a] * d(pr(a, b), m) * gi[b][l];
-        return -sum;
-      };
-      const dG = (k, i, j, m) => {
-        let sum = 0;
-        for (let l = 0; l < 2; l++) {
-          const dG1 = 0.5 * (dd(pr(j, l), i, m) + dd(pr(i, l), j, m) - dd(pr(i, j), l, m));
-          sum += dgi(m, k, l) * G1(l, i, j) + gi[k][l] * dG1;
-        }
-        return sum;
-      };
-      // R_0101 = g_0s R^s_101,  R^s_101 = ∂_0 Γ^s_11 − ∂_1 Γ^s_10 + Γ^m_11 Γ^s_m0 − Γ^m_10 Γ^s_m1
-      let R = 0;
-      for (let sI = 0; sI < 2; sI++) {
-        let v = dG(sI, 1, 1, 0) - dG(sI, 1, 0, 1);
-        for (let m = 0; m < 2; m++) v += G(m, 1, 1) * G(sI, m, 0) - G(m, 1, 0) * G(sI, m, 1);
-        R += (sI === 0 ? g00 : g01) * v;
-      }
-      return R / D;
+      const i00 = g11 / D, i01 = -g01 / D, i11 = g00 / D;
+      const d000 = r[3], d001 = r[4], d010 = r[5], d011 = r[6], d110 = r[7], d111 = r[8];
+      // Christoffel of first kind G1[l][i][j]
+      const c000 = 0.5 * d000, c001 = 0.5 * d001, c011 = d011 - 0.5 * d110;
+      const c100 = d010 - 0.5 * d001, c101 = 0.5 * d110, c111 = 0.5 * d111;
+      // Christoffel of second kind G[k][i][j]
+      const G000 = i00 * c000 + i01 * c100;
+      const G001 = i00 * c001 + i01 * c101;
+      const G011 = i00 * c011 + i01 * c111;
+      const G100 = i01 * c000 + i11 * c100;
+      const G101 = i01 * c001 + i11 * c101;
+      const G111 = i01 * c011 + i11 * c111;
+      // ∂_0 g^kl and ∂_1 g^kl via -g^ka (∂_m g_ab) g^bl
+      const a0_00 = i00 * d000 + i01 * d010, a0_01 = i00 * d010 + i01 * d110;
+      const a0_10 = i01 * d000 + i11 * d010, a0_11 = i01 * d010 + i11 * d110;
+      const di0_00 = -(a0_00 * i00 + a0_01 * i01), di0_01 = -(a0_00 * i01 + a0_01 * i11);
+      const di0_10 = -(a0_10 * i00 + a0_11 * i01), di0_11 = -(a0_10 * i01 + a0_11 * i11);
+      const a1_00 = i00 * d001 + i01 * d011, a1_01 = i00 * d011 + i01 * d111;
+      const a1_10 = i01 * d001 + i11 * d011, a1_11 = i01 * d011 + i11 * d111;
+      const di1_00 = -(a1_00 * i00 + a1_01 * i01), di1_01 = -(a1_00 * i01 + a1_01 * i11);
+      const di1_10 = -(a1_10 * i00 + a1_11 * i01), di1_11 = -(a1_10 * i01 + a1_11 * i11);
+      // second derivatives needed:
+      // dd(01, 1, 0) = r2[4], dd(11, 0, 0) = r2[6], dd(11, 1, 0) = r2[7], dd(00, 1, 1) = r2[2], dd(11, 0, 1) = r2[7]
+      const dc0_011 = r2[4] - 0.5 * r2[6]; // ∂_0 G1[0][1][1] = dd01_10 - 0.5*dd11_00
+      const dc0_111 = 0.5 * r2[7];         // ∂_0 G1[1][1][1] = 0.5*dd11_10
+      const dc1_001 = 0.5 * r2[2];         // ∂_1 G1[0][1][0] = 0.5*dd00_11
+      const dc1_101 = 0.5 * r2[7];         // ∂_1 G1[1][1][0] = 0.5*dd11_01
+      // ∂_0 Γ^s_11 - ∂_1 Γ^s_10
+      const dG0_11_0 = di0_00 * c011 + i00 * dc0_011 + di0_01 * c111 + i01 * dc0_111;
+      const dG0_10_1 = di1_00 * c001 + i00 * dc1_001 + di1_01 * c101 + i01 * dc1_101;
+      const dG1_11_0 = di0_10 * c011 + i01 * dc0_011 + di0_11 * c111 + i11 * dc0_111;
+      const dG1_10_1 = di1_10 * c001 + i01 * dc1_001 + di1_11 * c101 + i11 * dc1_101;
+      // R^s_101 = ∂_0 Γ^s_11 − ∂_1 Γ^s_10 + Γ^m_11 Γ^s_m0 − Γ^m_10 Γ^s_m1
+      const R0 = dG0_11_0 - dG0_10_1 + G011 * G000 + G111 * G001 - G001 * G001 - G101 * G011;
+      const R1 = dG1_11_0 - dG1_10_1 + G011 * G100 + G111 * G101 - G001 * G101 - G101 * G111;
+      return (g00 * R0 + g01 * R1) / D;
     }
 
     /** Everything at u: gamma() plus ∂Γ, Riemann R^s_ijk, independent R_hijk, Ricci, scalar, Einstein, K
@@ -368,10 +438,7 @@
       const f = this.gamma(u);
       if (!f.ok) return f;
       const r2 = this._f2(this._fill(u));
-      const pk = [...Array(n)].map(() => zeros(n));
-      let c = 0;
-      for (let k = 0; k < n; k++) for (let l = k; l < n; l++) { pk[k][l] = pk[l][k] = c++; }
-      const nk = c;
+      const pk = this._pi, nk = this._np;
       const ddg = (i, j, k, l) => r2[P[i][j] * nk + pk[k][l]]; // ∂_k ∂_l g_ij
       const { gi, dg, G1, Gamma } = f;
       // ∂_m g^kl = -g^ka ∂_m g_ab g^bl
@@ -462,30 +529,39 @@
       const m = W0.length;
       const y0 = u0.concat(v0);
       W0.forEach(w => { for (let i = 0; i < n; i++) y0.push(w[i]); });
-      const rhs = (t, y) => {
-        const u = y.slice(0, n), v = y.slice(n, 2 * n);
-        const f = this.gamma(u);
-        if (!f.ok) return null;
-        const G = f.Gamma;
-        const out = v.slice();
+      const Gbuf = new Float64Array(n * n * n);
+      const uBuf = new Array(n);
+      const rhs = (t, y, out) => {
+        for (let i = 0; i < n; i++) uBuf[i] = y[i];
+        if (!this._gammaFlat(uBuf, Gbuf)) return null;
+        if (!out) out = new Array(y.length);
+        for (let i = 0; i < n; i++) out[i] = y[n + i];
         for (let k = 0; k < n; k++) {
           let s = 0;
-          for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) s += G[k][i][j] * v[i] * v[j];
-          out.push(-s);
+          const kn = k * n;
+          for (let i = 0; i < n; i++) {
+            const vi = y[n + i], row = (kn + i) * n;
+            for (let j = 0; j < n; j++) s += Gbuf[row + j] * vi * y[n + j];
+          }
+          out[n + k] = -s;
         }
         for (let w = 0; w < m; w++) {
-          const W = y.slice(2 * n + w * n, 2 * n + (w + 1) * n);
+          const woff = 2 * n + w * n;
           for (let k = 0; k < n; k++) {
             let s = 0;
-            for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) s += G[k][i][j] * W[i] * v[j];
-            out.push(-s);
+            const kn = k * n;
+            for (let i = 0; i < n; i++) {
+              const wi = y[woff + i], row = (kn + i) * n;
+              for (let j = 0; j < n; j++) s += Gbuf[row + j] * wi * y[n + j];
+            }
+            out[woff + k] = -s;
           }
         }
         return out;
       };
       const res = integrate(rhs, y0, 0, opts.T, {
         rtol: opts.rtol || 1e-8, atol: opts.atol || 1e-10, maxPts: opts.maxPts || 4000,
-        hmax: opts.hmax, valid: opts.valid ? y => opts.valid(y.slice(0, n)) : null
+        hmax: opts.hmax, valid: opts.valid ? y => { for (let i = 0; i < n; i++) uBuf[i] = y[i]; return opts.valid(uBuf); } : null
       });
       return {
         reason: res.reason,
@@ -502,16 +578,21 @@
      */
     transport(curve, t0, t1, W, opts) {
       const n = this.n, m = W.length;
-      const rhs = (t, y) => {
+      const Gbuf = new Float64Array(n * n * n);
+      const rhs = (t, y, out) => {
         const c = curve(t);
-        const f = this.gamma(c.u);
-        if (!f.ok) return null;
-        const out = [];
+        if (!this._gammaFlat(c.u, Gbuf)) return null;
+        if (!out) out = new Array(m * n);
         for (let w = 0; w < m; w++) {
+          const woff = w * n;
           for (let k = 0; k < n; k++) {
             let s = 0;
-            for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) s += f.Gamma[k][i][j] * y[w * n + i] * c.du[j];
-            out.push(-s);
+            const kn = k * n;
+            for (let i = 0; i < n; i++) {
+              const wi = y[woff + i], row = (kn + i) * n;
+              for (let j = 0; j < n; j++) s += Gbuf[row + j] * wi * c.du[j];
+            }
+            out[woff + k] = -s;
           }
         }
         return out;
@@ -535,18 +616,22 @@
     }
 
     /** ∫∫ K √g du¹du² over a coordinate rectangle (n = 2), Gauss–Legendre per cell. */
-    integrateK(a0, a1, b0, b1, N) {
+    integrateK(a0, a1, b0, b1, N, kFn) {
       N = N || 24;
       const gl = [-0.7745966692414834, 0, 0.7745966692414834], gw = [5 / 9, 8 / 9, 5 / 9];
       let s = 0;
       const ha = (a1 - a0) / N, hb = (b1 - b0) / N;
+      const u = [0, 0];
       for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
-        for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) {
-          const u = [a0 + ha * (i + 0.5 + 0.5 * gl[p]), b0 + hb * (j + 0.5 + 0.5 * gl[q])];
-          const K = this.gaussK(u);
-          if (!Number.isFinite(K)) continue;
-          const g = this._f1(this._fill(u));
-          s += gw[p] * gw[q] * K * Math.sqrt(Math.abs(g[0] * g[2] - g[1] * g[1])) * ha * hb / 4;
+        for (let p = 0; p < 3; p++) {
+          u[0] = a0 + ha * (i + 0.5 + 0.5 * gl[p]);
+          for (let q = 0; q < 3; q++) {
+            u[1] = b0 + hb * (j + 0.5 + 0.5 * gl[q]);
+            const K = kFn ? kFn(u) : this.gaussK(u);
+            if (!Number.isFinite(K)) continue;
+            const g = this._f1(this._fill(u));
+            s += gw[p] * gw[q] * K * Math.sqrt(Math.abs(g[0] * g[2] - g[1] * g[1])) * ha * hb / 4;
+          }
         }
       }
       return s;
@@ -581,9 +666,12 @@
     let t = t0, y = y0.slice();
     const pts = [{ t, y: y.slice() }];
     if (!(span > 0)) return { pts, reason: 'done' };
-    let k1 = f(t, y);
-    if (!k1) return { pts, reason: 'domain' };
     const dim = y.length;
+    const Kbuf = [...Array(7)].map(() => new Array(dim));
+    const ys = new Array(dim);
+    let yn = new Array(dim);
+    let k1 = f(t, y, Kbuf[0]);
+    if (!k1) return { pts, reason: 'domain' };
     let guard = 0;
     while (dir * (t1 - t) > 1e-14 * span) {
       if (pts.length >= maxPts) return { pts, reason: 'steps' };
@@ -593,28 +681,30 @@
       const K = [k1];
       let bad = false;
       for (let s = 1; s < 7 && !bad; s++) {
-        const ys = new Array(dim);
+        const as = DP.a[s];
         for (let i = 0; i < dim; i++) {
           let acc = y[i];
-          for (let q = 0; q < s; q++) acc += hs * DP.a[s][q] * K[q][i];
+          for (let q = 0; q < s; q++) acc += hs * as[q] * K[q][i];
           ys[i] = acc;
         }
-        const k = f(t + DP.c[s] * hs, ys);
-        if (!k || !k.every(Number.isFinite)) bad = true; else K.push(k);
+        const k = f(t + DP.c[s] * hs, ys, Kbuf[s]);
+        if (!k) { bad = true; break; }
+        for (let i = 0; i < dim; i++) if (!Number.isFinite(k[i])) { bad = true; break; }
+        if (!bad) K.push(k);
       }
       if (bad) {
         h *= 0.25;
         if (h < 1e-12 * span) return { pts, reason: 'domain' };
         continue;
       }
-      const yn = new Array(dim);
       let err = 0;
       for (let i = 0; i < dim; i++) {
         let acc = y[i], e = 0;
         for (let s = 0; s < 7; s++) { acc += hs * DP.b[s] * K[s][i]; e += hs * DP.e[s] * K[s][i]; }
         yn[i] = acc;
         const sc = atol + rtol * Math.max(Math.abs(y[i]), Math.abs(acc));
-        err = Math.max(err, Math.abs(e) / sc);
+        const r = Math.abs(e) / sc;
+        if (r > err) err = r;
       }
       if (err <= 1 || h < 1e-12 * span) {
         if (opts.valid && !opts.valid(yn)) {
@@ -622,7 +712,12 @@
           if (h > 1e-4 * span) { h *= 0.3; continue; }
           return { pts, reason: 'domain' };
         }
-        t += hs; y = yn; k1 = K[6];
+        t += hs;
+        for (let i = 0; i < dim; i++) y[i] = yn[i];
+        // copy K[6] into Kbuf[0] so Kbuf[6] can be reused on next step
+        const k6 = K[6];
+        for (let i = 0; i < dim; i++) Kbuf[0][i] = k6[i];
+        k1 = Kbuf[0];
         pts.push({ t, y: y.slice() });
       }
       const fac = err > 0 ? 0.9 * Math.pow(err, -0.2) : 5;

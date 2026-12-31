@@ -48,6 +48,9 @@
       <section class="card">
         <div class="card-h"><h2>Point P</h2></div>
         <div id="pt-rows"></div>
+        <div class="field-row hidden" id="w-normal">
+          <label class="toggle" title="Unit normal N = (E₁ × E₂)/|E₁ × E₂| of the embedded surface at P – drawn in the “Surface in R³” view"><input type="checkbox" id="t-normal"><span class="track"></span><span>Normal vector N at P</span></label>
+        </div>
         <p class="hint">Drag P in the view, or double-click to move it.</p>
       </section>
 
@@ -161,7 +164,7 @@
             <label class="toggle"><input type="checkbox" id="t-cv-osc"><span class="track"></span><span>Osculating circle</span></label>
             <label class="toggle"><input type="checkbox" id="t-cv-plane" checked><span class="track"></span><span>Tangent plane</span></label>
           </div>
-          <p class="hint">§1.5: T = dr/ds, the curvature vector K = dT/ds = κN, B = T × N (Frenet–Serret). On the surface, with n its normal and u = n × T, K splits into the normal curvature κ<sub>(n)</sub> and the geodesic curvature κ<sub>(g)</sub>. Without an embedding only κ<sub>(g)</sub> exists – it depends on the metric alone. Graph and values: bottom of the view and the <b>Experiments</b> tab.</p>
+          <p class="hint">§1.5: T = dr/ds, the curvature vector K = dT/ds = κN, B = T × N (Frenet–Serret). On the surface, with n its normal and u = n × T, K splits into the normal curvature κ<sub>(n)</sub> and the geodesic curvature κ<sub>(g)</sub>. Without an embedding only κ<sub>(g)</sub> exists – it depends on the metric alone. The vectors are drawn to scale: unit vectors (T, u, n, …) have one common length, κN, κ<sub>(n)</sub>n and κ<sub>(g)</sub>u are |κ| times it (κ<sub>(g)</sub>u is a piece of u, so it lies on u); above |κ| = 3 an arrow is cut and marked “cut”. Graph and values: bottom of the view and the <b>Measurements</b> tab.</p>
         </div>
       </section>
 
@@ -179,7 +182,7 @@
           </div>
           <div class="field-row" id="w-ha"><span class="lbl" id="lbl-ha">half-width</span><div id="f-ha"></div></div>
           <div class="field-row" id="w-hb"><span class="lbl" id="lbl-hb">half-height</span><div id="f-hb"></div></div>
-          <p class="hint">The vector comes back rotated by the holonomy angle. Gauss–Bonnet: for a loop bounding a disc it equals ∫∫K dA over the enclosed region (mod 2π). Results are in the <b>Experiments</b> tab.</p>
+          <p class="hint">The vector comes back rotated by the holonomy angle. Gauss–Bonnet: for a loop bounding a disc it equals ∫∫K dA over the enclosed region (mod 2π). Results are in the <b>Measurements</b> tab.</p>
         </div>
       </section>
     </div>
@@ -213,7 +216,7 @@
         <button data-tab="christoffel">Christoffel</button>
         <button data-tab="curvature">Curvature</button>
         <button data-tab="geodesic">Geodesic eqs</button>
-        <button data-tab="experiments">Experiments</button>
+        <button data-tab="experiments">Measurements</button>
       </div>
     </div>
     <div class="scroll" id="tensor-body"></div>
@@ -273,7 +276,7 @@
             <li>math.js syntax: <code>sin</code>, <code>cosh</code>, <code>sqrt</code>, <code>exp</code>, <code>^</code>, <code>pi</code>.</li>
             <li>Rotationally symmetric surfaces: <code>g = [[1, 0], [f(r)^2]]</code>, K = −f″/f.</li>
             <li>Lorentzian metrics are fine (e.g. the book’s signature − − − +); use “Components” initial velocities for their geodesics.</li>
-            <li>Embedding a surface also gives the 3D view; the extrinsic quantities (second form, H) are in the coordinates lab’s Surface tab.</li>
+            <li>Embedding a surface also gives the 3D view; both fundamental forms, the normal, K and H are in the Metric tab (the full extrinsic analysis is in the coordinates lab’s Surface tab).</li>
           </ul>
         </details>
       </div>

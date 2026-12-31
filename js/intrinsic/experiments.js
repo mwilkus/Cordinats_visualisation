@@ -113,7 +113,7 @@
       }
     }
     let K = NaN;
-    if (space.n === 2) { const r = space.metric.at(u0); if (r.ok) K = r.K; }
+    if (space.n === 2) { const v = space.curvatureFn('K').f(u0); if (Number.isFinite(v)) K = v; }
     return { geos, complete, C, ratio: C / (2 * Math.PI * rho), expected: 1 - K * rho * rho / 6, K };
   }
 
@@ -126,10 +126,11 @@
   function holonomy(space, u, loop, W0, opts) {
     const m = space.metric;
     const fast = opts && opts.fast;
+    const kFn = space.curvatureFn('K').f;
     const iK = (a0, a1, b0, b1, N) => {
       const key = [space.id, space.pvals.join(','), a0, a1, b0, b1, N].join('|');
       space._iK = space._iK || new Map();
-      if (!space._iK.has(key)) { if (space._iK.size > 200) space._iK.clear(); space._iK.set(key, m.integrateK(a0, a1, b0, b1, N)); }
+      if (!space._iK.has(key)) { if (space._iK.size > 200) space._iK.clear(); space._iK.set(key, m.integrateK(a0, a1, b0, b1, N, kFn)); }
       return space._iK.get(key);
     };
     let curve, t1, regions = [];

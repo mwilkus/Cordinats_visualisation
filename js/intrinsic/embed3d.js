@@ -27,6 +27,11 @@
       const d2 = new THREE.DirectionalLight(0xaab4ff, 0.35); d2.position.set(-5, 4, -3); this.scene.add(d2);
       this.surfGroup = new THREE.Group(); this.scene.add(this.surfGroup);
       this.dynGroup = new THREE.Group(); this.scene.add(this.dynGroup);
+      this.markerGroup = new THREE.Group(); this.scene.add(this.markerGroup);
+      this._tmpV = V3(0, 0, 0);
+      this._baseLbls = [];
+      this._markerLbls = [];
+      this._lastFast = false;
       this.pMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x555566 }));
       this.scene.add(this.pMesh);
       this.active = false;
@@ -67,8 +72,12 @@
     /** HTML labels (KaTeX) at 3D points, re-projected every frame. */
     // labels are pooled by their TeX: during the marker animation they are moved, not re-created
     // (a freshly created label would flash at the corner until the next frame places it)
-    _clearLabels() { this.lbls = []; this._lblPool = this._lblPool || new Map(); }
-    _label(tex, pos, color, dy) {
+    _clearLabels(target) {
+      this._lblPool = this._lblPool || new Map();
+      if (target === 'marker') this._markerLbls = [];
+      else { this._baseLbls = []; this._markerLbls = []; }
+    }
+    _label(tex, pos, color, dy, target) {
       if (!this.labelLayer) return;
       const key = tex + '|' + color;
       let el = this._lblPool.get(key);
@@ -81,9 +90,11 @@
         this.labelLayer.appendChild(el);
         this._lblPool.set(key, el);
       }
-      this.lbls.push({ el, key, pos: pos.clone(), dy: dy || 0 });
+      const list = target === 'marker' ? this._markerLbls : this._baseLbls;
+      list.push({ el, key, pos: pos.clone(), dy: dy || 0 });
     }
     _finishLabels() {
+      this.lbls = this._baseLbls.concat(this._markerLbls);
       const used = new Set(this.lbls.map(l => l.key));
       for (const [key, el] of this._lblPool) if (!used.has(key)) { el.remove(); this._lblPool.delete(key); }
       this._placeLabels();
@@ -91,13 +102,14 @@
     _placeLabels() {
       if (!this.lbls.length) return;
       const w = this.container.clientWidth, h = this.container.clientHeight;
-      const v = V3(0, 0, 0);
-      this.lbls.forEach(l => {
+      const v = this._tmpV;
+      for (let i = 0; i < this.lbls.length; i++) {
+        const l = this.lbls[i];
         v.copy(l.pos).project(this.camera);
-        if (v.z > 1 || v.z < -1) { l.el.style.display = 'none'; return; }
+        if (v.z > 1 || v.z < -1) { l.el.style.display = 'none'; continue; }
         l.el.style.display = '';
         l.el.style.transform = 'translate(' + ((v.x + 1) / 2 * w + 6).toFixed(1) + 'px,' + ((1 - v.y) / 2 * h - 10 + l.dy).toFixed(1) + 'px)';
-      });
+      }
     }
 
     _dispose(obj) {
@@ -128,41 +140,62 @@
     }
 
     /** Surface mesh (rebuilt when the space, its parameters or the drawn window change). */
-    rebuild(st, resetCam) {
+    rebuild(st, resetCam, fast) {
       const sp = this.space;
+      this._lastFast = !!fast;
       while (this.surfGroup.children.length) { const ch = this.surfGroup.children.pop(); this._dispose(ch); }
       if (!sp || !sp.embedded) return;
       const [ra, rb] = this._ranges(st);
       this._rr = [ra, rb];
-      const N = 140, M = 140;
+      const N = fast ? 52 : 120, M = fast ? 52 : 120;
       const W = M + 1;
-      const pos = new Float32Array((N + 1) * W * 3), col = new Float32Array((N + 1) * W * 3);
-      const valid = new Uint8Array((N + 1) * W);
-      const Ks = new Float64Array((N + 1) * W);
+      const total = (N + 1) * W;
+      const pos = new Float32Array(total * 3), col = new Float32Array(total * 3);
+      const valid = new Uint8Array(total);
+      const Ks = new Float64Array(total);
       const box = new THREE.Box3();
-      for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) {
-        const u = [ra[0] + (ra[1] - ra[0]) * i / N, rb[0] + (rb[1] - rb[0]) * j / M];
-        const x = sp.pos(u);
-        const id = i * W + j;
-        const ok = x.every(Number.isFinite);
-        valid[id] = ok ? 1 : 0;
-        if (ok) { pos.set(x, id * 3); box.expandByPoint(V3(x[0], x[1], x[2])); }
-        const r = ok ? sp.metric.at(u) : null;
-        Ks[id] = r && r.ok ? r.K : NaN;
+      const tmpV = this._tmpV;
+      const cfn = sp.curvatureFn('K');
+      const kFn = cfn.f;
+      const u = [0, 0];
+      const da = (ra[1] - ra[0]) / N, db = (rb[1] - rb[0]) / M;
+      for (let i = 0; i <= N; i++) {
+        u[0] = ra[0] + da * i;
+        for (let j = 0; j <= M; j++) {
+          u[1] = rb[0] + db * j;
+          const x = sp.pos(u);
+          const id = i * W + j;
+          const ok = Number.isFinite(x[0]) && Number.isFinite(x[1]) && Number.isFinite(x[2]);
+          valid[id] = ok ? 1 : 0;
+          if (ok) {
+            const o = id * 3;
+            pos[o] = x[0]; pos[o + 1] = x[1]; pos[o + 2] = x[2];
+            box.expandByPoint(tmpV.set(x[0], x[1], x[2]));
+            Ks[id] = kFn(u);
+          } else {
+            Ks[id] = NaN;
+          }
+        }
       }
-      const absK = []; Ks.forEach(k => { if (Number.isFinite(k)) absK.push(Math.abs(k)); });
+      const absK = [];
+      for (let id = 0; id < total; id++) { const k = Ks[id]; if (Number.isFinite(k)) absK.push(Math.abs(k)); }
       let sc = CV.quantile(absK, 0.95);
       if (!(sc > 1e-12)) sc = 0;
       this.kScale = sc;
-      for (let id = 0; id < Ks.length; id++) {
+      for (let id = 0; id < total; id++) {
         const rgb = CV.curvRGB(sc ? Ks[id] / sc : 0);
-        col[id * 3] = rgb[0] / 255; col[id * 3 + 1] = rgb[1] / 255; col[id * 3 + 2] = rgb[2] / 255;
+        const o = id * 3;
+        col[o] = rgb[0] / 255; col[o + 1] = rgb[1] / 255; col[o + 2] = rgb[2] / 255;
       }
       const idx = [];
-      const size = box.getSize(V3(0, 0, 0)).length() || 1;
-      const jump = size * 0.25;
-      const d2 = (p, q) => (pos[p * 3] - pos[q * 3]) ** 2 + (pos[p * 3 + 1] - pos[q * 3 + 1]) ** 2 + (pos[p * 3 + 2] - pos[q * 3 + 2]) ** 2;
-      const ok = (p, q) => valid[p] && valid[q] && d2(p, q) < jump * jump;
+      const size = box.getSize(tmpV).length() || 1;
+      const jump2 = (size * 0.25) * (size * 0.25);
+      const ok = (p, q) => {
+        if (!valid[p] || !valid[q]) return false;
+        const p3 = p * 3, q3 = q * 3;
+        const dx = pos[p3] - pos[q3], dy = pos[p3 + 1] - pos[q3 + 1], dz = pos[p3 + 2] - pos[q3 + 2];
+        return dx * dx + dy * dy + dz * dz < jump2;
+      };
       for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
         const a = i * W + j, b = a + 1, c = a + W, d = c + 1;
         if (ok(a, c) && ok(c, d) && ok(d, a)) idx.push(a, c, d);
@@ -182,9 +215,21 @@
       this.surfGroup.add(mesh);
       // coordinate lines
       const lp = [];
-      const step = 10;
-      for (let i = 0; i <= N; i += step) for (let j = 0; j < M; j++) { const a = i * W + j; if (ok(a, a + 1)) lp.push(...pos.slice(a * 3, a * 3 + 3), ...pos.slice((a + 1) * 3, (a + 1) * 3 + 3)); }
-      for (let j = 0; j <= M; j += step) for (let i = 0; i < N; i++) { const a = i * W + j; if (ok(a, a + W)) lp.push(...pos.slice(a * 3, a * 3 + 3), ...pos.slice((a + W) * 3, (a + W) * 3 + 3)); }
+      const stepI = Math.max(1, Math.round(N / 12)), stepJ = Math.max(1, Math.round(M / 12));
+      for (let i = 0; i <= N; i += stepI) for (let j = 0; j < M; j++) {
+        const a = i * W + j, b = a + 1;
+        if (ok(a, b)) {
+          const a3 = a * 3, b3 = b * 3;
+          lp.push(pos[a3], pos[a3 + 1], pos[a3 + 2], pos[b3], pos[b3 + 1], pos[b3 + 2]);
+        }
+      }
+      for (let j = 0; j <= M; j += stepJ) for (let i = 0; i < N; i++) {
+        const a = i * W + j, b = a + W;
+        if (ok(a, b)) {
+          const a3 = a * 3, b3 = b * 3;
+          lp.push(pos[a3], pos[a3 + 1], pos[a3 + 2], pos[b3], pos[b3 + 1], pos[b3 + 2]);
+        }
+      }
       const lg = new THREE.BufferGeometry();
       lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
       this.surfGroup.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18 })));
@@ -223,6 +268,17 @@
       this.dynGroup.add(a);
     }
 
+    /** Unit normal N = (E₁ × E₂)/|E₁ × E₂| at P (same orientation as N and b_αβ in the Metric tab). */
+    _normalAt(u, x, S) {
+      const f = this.space.forms(u);
+      if (!f.ok) return;
+      const X = V3(x[0], x[1], x[2]), n = V3(f.N[0], f.N[1], f.N[2]), len = S * 0.18;
+      const a = new THREE.ArrowHelper(n, X, len, new THREE.Color(CV.NORMAL_COL).getHex(), len * 0.22, len * 0.11);
+      a.traverse(o => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; } o.renderOrder = 8; });
+      this.dynGroup.add(a);
+      this._label('\\mathbf N', X.clone().addScaledVector(n, len * 1.08), CV.NORMAL_COL);
+    }
+
     /** Dynamic objects: P, geodesics, fan, loop. */
     update(st) {
       while (this.dynGroup.children.length) { const ch = this.dynGroup.children.pop(); this._dispose(ch); }
@@ -233,6 +289,7 @@
       const x = sp.pos(st.point);
       this.pMesh.visible = x.every(Number.isFinite);
       if (this.pMesh.visible) { this.pMesh.position.set(x[0], x[1], x[2]); this.pMesh.scale.setScalar(S * 0.008); }
+      if (st.showNormal && this.pMesh.visible) this._normalAt(st.point, x, S);
       const R = st.results || {};
       if (R.fan) {
         R.fan.geos.forEach(g => this._line(g.pts.map(p => p.u), 0xfbbf24));
@@ -247,8 +304,13 @@
           for (let q = 0; q <= 14; q++) { const p = g.pts[Math.round((g.pts.length - 1) * q / 14)]; this._arrow(p.u, p.W[0], sc, '#f472b6'); }
         }
       }
-      if (st.curveOn && R.curve && !R.curve.error) this._drawCurve(st, R.curve, R.curveAt);
-      this._finishLabels();
+      if (st.curveOn && R.curve && !R.curve.error) {
+        this._drawCurveTube(R.curve);
+        this.updateCurveMarker(st);
+      } else {
+        while (this.markerGroup.children.length) { const ch = this.markerGroup.children.pop(); this._dispose(ch); }
+        this._finishLabels();
+      }
       if (R.loop && !R.loop.error) {
         const L = R.loop;
         this._line(L.pts.map(p => p.u), 0xa78bfa);
@@ -260,8 +322,8 @@
         this._arrow(L.pts[0].u, L.pts[0].W[0], sc, '#ffffff');
       }
     }
-    /** The studied curve: tube, marker, Frenet frame, curvature vector split, osculating circle, tangent plane. */
-    _drawCurve(st, c, at) {
+
+    _drawCurveTube(c) {
       const C = CV.CURVE_COL, S = this.size || 1;
       const pts = c.frames.filter(f => f.ok && f.x).map(f => V3(f.x[0], f.x[1], f.x[2]));
       if (pts.length > 2) {
@@ -269,22 +331,31 @@
         const m = new THREE.Mesh(tube, new THREE.MeshPhongMaterial({ color: C.curve, emissive: new THREE.Color(C.curve).multiplyScalar(0.35) }));
         this.dynGroup.add(m);
       }
-      if (!at) return;
+    }
+
+    /** Fast marker-only update (no tube / geodesic rebuild during marker drag or playback). */
+    updateCurveMarker(st) {
+      while (this.markerGroup.children.length) { const ch = this.markerGroup.children.pop(); this._dispose(ch); }
+      this._clearLabels('marker');
+      const R = st.results || {};
+      const at = st.curveOn && R.curve && !R.curve.error ? R.curveAt : null;
+      if (!at) { this._finishLabels(); return; }
+      const C = CV.CURVE_COL, S = this.size || 1;
       const f = at.frame;
-      if (!f.ok || !f.T) return;
+      if (!f.ok || !f.T) { this._finishLabels(); return; }
       const X = V3(f.x[0], f.x[1], f.x[2]);
       const dot = new THREE.Mesh(new THREE.SphereGeometry(S * 0.011, 20, 14), new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x666666 }));
       dot.position.copy(X);
       dot.renderOrder = 7;
-      this.dynGroup.add(dot);
+      this.markerGroup.add(dot);
       const L = S * 0.15;
       const arrow = (vec, len, color, tex, opacity, dy) => {
         const v = V3(vec[0], vec[1], vec[2]);
         if (!(len > 1e-9) || !(v.length() > 0)) return;
         const a = new THREE.ArrowHelper(v.clone().normalize(), X, len, new THREE.Color(color).getHex(), Math.min(len * 0.3, L * 0.3), Math.min(len * 0.16, L * 0.15));
         a.traverse(o => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; o.material.opacity = opacity || 1; } o.renderOrder = 8; });
-        this.dynGroup.add(a);
-        if (tex) this._label(tex, X.clone().add(v.clone().normalize().multiplyScalar(len * 1.05)), color, dy);
+        this.markerGroup.add(a);
+        if (tex) this._label(tex, X.clone().add(v.clone().normalize().multiplyScalar(len * 1.05)), color, dy, 'marker');
       };
       if (st.cvPlane) {
         const s = L * 1.25;
@@ -294,9 +365,9 @@
         g.setIndex([0, 1, 2, 0, 2, 3]);
         const plane = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
         plane.renderOrder = 6;
-        this.dynGroup.add(plane);
+        this.markerGroup.add(plane);
         const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(q), new THREE.LineBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.45, depthTest: false }));
-        this.dynGroup.add(edge);
+        this.markerGroup.add(edge);
       }
       if (st.cvFrenet) {
         arrow(f.T, L, C.T, '\\mathbf T');
@@ -304,12 +375,18 @@
         if (f.B) arrow(f.B, L, C.B, '\\mathbf B');
       }
       if (st.cvSplit) {
-        const kl = k => L * 1.3 * Math.abs(k) / (c.kref || 1);
-        arrow(f.n, L * 0.8, C.n, '\\mathbf n', 0.6);
-        arrow(f.uS, L * 0.8, C.u, '\\mathbf u', 0.6);
-        if (f.kappa > 1e-9) arrow(f.K, kl(f.kappa), C.K, '\\mathbf K', 1, -20);
-        if (Math.abs(f.kn) > 1e-9) arrow(f.n.map(x => x * Math.sign(f.kn)), kl(f.kn), C.kn, '\\kappa_{(n)}\\mathbf n');
-        if (Math.abs(f.kg) > 1e-9) arrow(f.uS.map(x => x * Math.sign(f.kg)), kl(f.kg), C.kg, '\\kappa_{(g)}\\mathbf u');
+        // to scale: the unit vectors n, u (like T, N, B) are L long, κN, κ(n) n, κ(g) u are |κ| L long
+        // (cut at ARROW_CAP · L and marked so in the label)
+        const kv = (k, tex) => {
+          const a = CV.curves.arrowLen(k);
+          // constant TeX (labels are pooled by it): the value itself is in the graph and Measurements
+          return { len: a.len * L, tex: a.cut ? tex + '\\;(\\text{cut at } ' + CV.curves.ARROW_CAP + ')' : tex };
+        };
+        arrow(f.n, L, C.n, '\\mathbf n', 0.6, 16);
+        arrow(f.uS, L, C.u, '\\mathbf u', 0.6, 16);
+        if (f.kappa > 1e-9) { const a = kv(f.kappa, '\\mathbf K'); arrow(f.K, a.len, C.K, a.tex, 1, -20); }
+        if (Math.abs(f.kn) > 1e-9) { const a = kv(f.kn, '\\kappa_{(n)}\\mathbf n'); arrow(f.n.map(x => x * Math.sign(f.kn)), a.len, C.kn, a.tex, 1, -16); }
+        if (Math.abs(f.kg) > 1e-9) { const a = kv(f.kg, '\\kappa_{(g)}\\mathbf u'); arrow(f.uS.map(x => x * Math.sign(f.kg)), a.len, C.kg, a.tex, 1, -16); }
       }
       if (st.cvOsc && f.kappa > 1e-9 && 1 / f.kappa < S * 3) {
         const R = 1 / f.kappa;
@@ -323,11 +400,12 @@
         const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(cp), new THREE.LineDashedMaterial({ color: C.N, dashSize: S * 0.02, gapSize: S * 0.012, depthTest: false, transparent: true }));
         l.computeLineDistances();
         l.renderOrder = 7;
-        this.dynGroup.add(l);
+        this.markerGroup.add(l);
         const cm = new THREE.Mesh(new THREE.SphereGeometry(S * 0.006, 12, 8), new THREE.MeshBasicMaterial({ color: C.N }));
         cm.position.copy(ctr);
-        this.dynGroup.add(cm);
+        this.markerGroup.add(cm);
       }
+      this._finishLabels();
     }
 
     _len(u, W) {

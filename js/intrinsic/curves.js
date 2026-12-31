@@ -32,8 +32,8 @@
         f = [spec.u, spec.v].map((s, k) => {
           const node = math.parse(String(s));
           CV.symbolsOf(node).forEach(x => { if (!names.includes(x)) throw new Error('u' + (k + 1) + '(t): unknown symbol "' + x + '"'); });
-          const d1 = math.derivative(node, 't', { simplify: false });
-          const d2 = math.derivative(d1, 't', { simplify: false });
+          const d1 = CV.cleanNode(math.derivative(node, 't', { simplify: false }));
+          const d2 = CV.cleanNode(math.derivative(d1, 't', { simplify: false }));
           return [node, d1, d2].map(nd => CV.compileNode(nd, names));
         });
       } catch (e) { return { error: e.message }; }
@@ -109,6 +109,14 @@
     return Object.assign(out, { x: space.pos(p.u), r1, r2, T, K, kappa, N, B, tau, n: ns, uS, kn, kg, knForm: II / speed2 });
   }
 
+  /** Fast r''(t) only (used for finite-difference r''' / torsion without recomputing the full frame). */
+  function r2At(space, p) {
+    if (!p.u.every(Number.isFinite) || !p.du.every(Number.isFinite) || !p.ddu.every(Number.isFinite)) return null;
+    const E = space.jac(p.u), H = space.hess(p.u), du = p.du, ddu = p.ddu;
+    const out = [0, 1, 2].map(x => H[0][0][x] * du[0] * du[0] + 2 * H[0][1][x] * du[0] * du[1] + H[1][1][x] * du[1] * du[1] + E[0][x] * ddu[0] + E[1][x] * ddu[1]);
+    return out.every(Number.isFinite) ? out : null;
+  }
+
   /** Full analysis: samples, arc length s, frames (torsion from finite differences of r''). */
   function analyse(space, spec, N) {
     const smp = sample(space, spec, N);
@@ -120,9 +128,9 @@
       for (let k = 0; k < pts.length; k++) {
         if (smp.pointAt && fr[k].ok) {
           const h = 1e-4 * span;
-          const A = frameAt(space, smp.pointAt(pts[k].t + h), null), Bf = frameAt(space, smp.pointAt(pts[k].t - h), null);
-          if (A.ok && Bf.ok) {
-            const d3 = [0, 1, 2].map(x => (A.r2[x] - Bf.r2[x]) / (2 * h));
+          const r2p = r2At(space, smp.pointAt(pts[k].t + h)), r2m = r2At(space, smp.pointAt(pts[k].t - h));
+          if (r2p && r2m) {
+            const d3 = [(r2p[0] - r2m[0]) / (2 * h), (r2p[1] - r2m[1]) / (2 * h), (r2p[2] - r2m[2]) / (2 * h)];
             const c = cross(fr[k].r1, fr[k].r2), Lc = norm(c), L1 = norm(fr[k].r1);
             fr[k].tau = Lc > 1e-10 * L1 * L1 ? dot(c, d3) / (Lc * Lc) : 0;
             continue;
@@ -177,6 +185,17 @@
     curve: '#2dd4bf', T: '#f8fafc', N: '#86efac', B: '#60a5fa',
     K: '#f87171', kn: '#fb923c', kg: '#c084fc', n: '#cbd5e1', u: '#22d3ee'
   };
+  CV.NORMAL_COL = '#a3e635'; // unit surface normal at P (Point P card)
 
-  CV.curves = { sample, frameAt, analyse, at };
+  /** Curvature vectors are drawn to scale: a unit vector (T, N, B, n, u) has the drawn length 1,
+      so κN, κ(n) n and κ(g) u have the lengths |κ|, |κ(n)|, |κ(g)| (in the space's length unit).
+      Above CAP the arrow is cut to CAP and flagged, so the view stays readable. */
+  const ARROW_CAP = 3;
+  function arrowLen(k) {
+    const a = Math.abs(k);
+    if (!Number.isFinite(a)) return { len: 0, cut: false };
+    return a > ARROW_CAP ? { len: ARROW_CAP, cut: true } : { len: a, cut: false };
+  }
+
+  CV.curves = { sample, frameAt, analyse, at, arrowLen, ARROW_CAP };
 })();

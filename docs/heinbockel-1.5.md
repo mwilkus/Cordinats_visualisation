@@ -16,10 +16,10 @@ Conventions used throughout the app are the book's:
 
 | §1.5 topic | where | what to try |
 |---|---|---|
-| Space curves, Frenet–Serret, curvature and torsion (1.5.1–1.5.13) | Intrinsic page → *Curve on the surface* (3D view: T, N, B, K = dT/ds, osculating circle; graph of κ, τ against s; residuals of 1.5.13 in *Experiments*); lab → *Surface* tab → *Curves through P* | *Cylinder* → helix: κ = 1/(1+c²), τ = c/(1+c²); *Torus* → torus knot; run the marker with ▶ |
+| Space curves, Frenet–Serret, curvature and torsion (1.5.1–1.5.13) | Intrinsic page → *Curve on the surface* (3D view: T, N, B, K = dT/ds, osculating circle; graph of κ, τ against s; residuals of 1.5.13 in *Measurements*); lab → *Surface* tab → *Curves through P* | *Cylinder* → helix: κ = 1/(1+c²), τ = c/(1+c²); *Torus* → torus knot; run the marker with ▶ |
 | Curvature vector on a surface K = κ(n) n + κ(g) u (1.5.23–1.5.25) | Intrinsic page → *Curve on the surface* with “K = κ(n)n + κ(g)u” and the tangent plane | *Sphere* latitude: κ = 1/sin θ splits into κ(n) = 1 and κ(g) = cot θ; *Cylinder* helix: κ(g) = 0 (a geodesic), all curvature normal |
-| Normal curvature as II/I, Meusnier | *Experiments* → κ(n) = K·n against b_αβu′u′/a_αβu′u′ | *Saddle*: the diagonal x = y is a straight line (κ = 0) – an asymptotic direction |
-| Geodesic curvature from the metric only (1.5.48) | *Experiments* → κ(g) = (T × K)·n against the metric formula; abstract metrics show only κ(g) | *Hyperbolic half-plane*: the horocycle y = 1 has κ(g) = 1, the half-circles κ(g) = 0 |
+| Normal curvature as II/I, Meusnier | *Measurements* → κ(n) = K·n against b_αβu′u′/a_αβu′u′ | *Saddle*: the diagonal x = y is a straight line (κ = 0) – an asymptotic direction |
+| Geodesic curvature from the metric only (1.5.48) | *Measurements* → κ(g) = (T × K)·n against the metric formula; abstract metrics show only κ(g) | *Hyperbolic half-plane*: the horocycle y = 1 has κ(g) = 1, the half-circles κ(g) = 0 |
 | Surfaces, first fundamental form, arc length on a surface | lab *Surface* tab; Intrinsic page *Metric* tab | any 3D system: the coordinate surfaces are spheres, cones, tori, paraboloids, helicoids … |
 | Second fundamental form, normal curvature, Euler's formula, principal curvatures and directions | lab *Surface* tab; left panel *Colour by* and *Normal & principal directions* | *Toroidal*: torus (v = const) is elliptic outside, hyperbolic inside; *Helical*: θ = const is a helicoid (H = 0) |
 | Gauss, Weingarten, Codazzi equations; third form c − 2Hb + Ka = 0 | lab *Surface* tab (numeric checks) | change parameters and watch the residuals stay ~0 |
@@ -27,10 +27,10 @@ Conventions used throughout the app are the book's:
 | Geodesics | Intrinsic page: *Geodesics* card, *Geodesic eqs* tab | sphere (great circles), torus, half-plane (half-circles), cone (unrolls to straight lines) |
 | Tensor derivatives along curves, parallel transport | Intrinsic page: *Carry a vector along it*, *Parallel transport around a loop* | angle between the geodesic and the transported vector stays fixed; holonomy = ∫∫K dA |
 | Riemann–Christoffel tensor, Gaussian curvature as an invariant | Intrinsic page *Curvature* tab; lab *Surface* → Theorema Egregium | catenoid vs helicoid: same metric (w = c sinh(v/c)), different embeddings |
-| Geodesic coordinates, curvature from small circles | Intrinsic page: *Fan + circle* → Experiments | C/2πρ vs 1 − Kρ²/6; exactly sin ρ/ρ on the unit sphere |
+| Geodesic coordinates, curvature from small circles | Intrinsic page: *Fan + circle* → Measurements | C/2πρ vs 1 − Kρ²/6; exactly sin ρ/ρ on the unit sphere |
 | Exercises: 2D Riemann has one component (21, 22, 24, 25), 3D has six (26) | Intrinsic page *Curvature* tab | *Euclidean space (spherical coords)*: all six vanish; *3-sphere*: R_ij = −(2/a²) g_ij |
 | Relativity: Minkowski metric (curvature vanishes), Schwarzschild solution of G_ij = 0 | Intrinsic page, *Relativity* group | *Minkowski*: R = 0, straight world lines; *Schwarzschild*: R_ij = 0 but R_ijkl ≠ 0 |
-| Planetary motion, perihelion advance | *Schwarzschild* → example *Precessing orbit* → Experiments | measured advance vs 2π[(1 − 3r_s/p)^(−1/2) − 1] and the weak-field 3π r_s/p |
+| Planetary motion, perihelion advance | *Schwarzschild* → example *Precessing orbit* → Measurements | measured advance vs 2π[(1 − 3r_s/p)^(−1/2) − 1] and the weak-field 3π r_s/p |
 | Light bending | *Schwarzschild* → *Light ray* examples (null geodesics) | raise/lower the impact parameter; below 3√3/2 r_s the light is captured |
 | Spatial curvature of the Schwarzschild geometry | *Schwarzschild space slice (Flamm paraboloid)*, 3D view | K = −r_s/(2r³) |
 

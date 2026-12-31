@@ -106,20 +106,22 @@
         });
         return node;
       });
-      this.dX = this.X.map(x => this.cnames.map(c => math.derivative(x, c, { simplify: false })));
-      this.ddX = this.dX.map(row => row.map(d => this.cnames.map(c => math.derivative(d, c, { simplify: false }))));
+      this.dX = this.X.map(x => this.cnames.map(c => CV.cleanNode(math.derivative(x, c, { simplify: false }))));
+      this.ddX = this.dX.map(row => row.map(d => this.cnames.map(c => CV.cleanNode(math.derivative(d, c, { simplify: false })))));
 
       // Fast numeric evaluators.
       const vm = CV.jsVarMap(this.names);
       const decl = this.names.map((nm, k) => 'const _v' + k + '=V[' + k + '];').join('');
-      const posCode = '[' + this.X.map(x => CV.toJS(x, vm)).join(',') + ']';
-      const parts = [];
-      for (let a = 0; a < n; a++) for (let i = 0; i < n; i++) parts.push(CV.toJS(this.dX[a][i], vm));
+      const posCode = '[' + this.X.map(x => CV.toJS(CV.cleanNode(x), vm)).join(',') + ']';
+      const jparts = [];
+      for (let a = 0; a < n; a++) for (let i = 0; i < n; i++) jparts.push(CV.toJS(this.dX[a][i], vm));
+      const parts = jparts.slice();
       for (let a = 0; a < n; a++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
         parts.push(j >= i ? CV.toJS(this.ddX[a][i][j], vm) : 'NaN');
       }
       /* eslint-disable no-new-func */
       this._pos = new Function('H', 'return function(V){' + decl + 'return ' + posCode + ';}')(CV.H);
+      this._jac = new Function('H', 'return function(V){' + decl + 'return [' + jparts.join(',') + '];}')(CV.H);
       this._diff = new Function('H', 'return function(V){' + decl + 'return [' + parts.join(',') + '];}')(CV.H);
       /* eslint-enable no-new-func */
 
@@ -292,7 +294,7 @@
     /** Jacobian J[a][i] = dx^a/du^i */
     jacobian(u) {
       const n = this.n;
-      const d = this._diff(this._fill(u));
+      const d = this._jac(this._fill(u));
       const J = [];
       for (let a = 0; a < n; a++) { J.push([]); for (let i = 0; i < n; i++) J[a].push(d[a * n + i]); }
       return J;

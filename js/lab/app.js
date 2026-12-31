@@ -231,7 +231,7 @@
           sys.setParam(k, old);
           return ok ? v : null;
         },
-        onChange: v => { sys.setParam(k, v); onParamsChanged(); }
+        onChange: (v, final) => { sys.setParam(k, v); onParamsChanged(final); }
       });
       fields.params.push(nf);
       row.append(name, nf.el);
@@ -250,23 +250,27 @@
     const sys = state.sys;
     const dom = $('sys-formula').querySelector('.domain');
     if (!dom) return;
+    const ranges = sys.coords.map((c, i) => sys.range(i));
+    const sig = sys.id + '|' + ranges.map(r => r[0] + ',' + r[1]).join(';');
+    if (dom.dataset.sig === sig) return;
+    dom.dataset.sig = sig;
     dom.innerHTML = sys.coords.map((c, i) => {
-      const [lo, hi] = sys.range(i);
+      const [lo, hi] = ranges[i];
       return '<span style="white-space:nowrap;margin-right:14px">' +
         texStr(boundTex(lo) + (Number.isFinite(lo) ? ' \\le ' : ' < ') + CV.symTex(c.n) + (Number.isFinite(hi) ? ' \\le ' : ' < ') + boundTex(hi)) +
         (c.periodic ? ' <span title="periodic">⟳</span>' : '') + '</span>';
     }).join(' ');
   }
 
-  function onParamsChanged() {
+  function onParamsChanged(final) {
     const sys = state.sys;
     for (let i = 0; i < sys.n; i++) {
       state.consts[i] = sys.clampCoord(i, state.consts[i]);
       state.point[i] = sys.clampCoord(i, state.point[i]);
     }
     renderDomain();
-    invalidate({ frame: true, panel: true, ui: true });
-    scheduleVis(60);
+    invalidate({ surf: [0, 1, 2], frame: true, panel: true, ui: true });
+    scheduleVis(final ? 40 : 180);
   }
 
   /* ======================================================= surfaces/point */

@@ -111,7 +111,7 @@
 
   /* ---------------------------------------------------------------- labels */
   class Labels {
-    constructor(layer) { this.layer = layer; this.items = []; }
+    constructor(layer) { this.layer = layer; this.items = []; this._v = V3(0, 0, 0); this._q = V3(0, 0, 0); }
     add(tex, color, cls) {
       const el = document.createElement('div');
       el.className = cls || 'lbl3d';
@@ -127,14 +127,15 @@
       this.items = this.items.filter(it => !list.includes(it));
     }
     update(camera, w, h) {
-      const v = V3(0, 0, 0);
-      this.items.forEach(it => {
-        if (!it.on) { if (it.el.style.display !== 'none') it.el.style.display = 'none'; return; }
+      const v = this._v, q = this._q;
+      for (let i = 0; i < this.items.length; i++) {
+        const it = this.items[i];
+        if (!it.on) { if (it.el.style.display !== 'none') it.el.style.display = 'none'; continue; }
         v.copy(it.pos).project(camera);
-        if (v.z > 1 || v.z < -1) { it.el.style.display = 'none'; return; }
+        if (v.z > 1 || v.z < -1) { it.el.style.display = 'none'; continue; }
         let sx = (v.x + 1) / 2 * w, sy = (1 - v.y) / 2 * h;
         if (it.dir) {
-          const q = it.pos.clone().add(it.dir).project(camera);
+          q.copy(it.pos).add(it.dir).project(camera);
           let dx = (q.x + 1) / 2 * w - sx, dy = (1 - q.y) / 2 * h - sy;
           const L = Math.hypot(dx, dy) || 1;
           dx /= L; dy /= L;
@@ -143,7 +144,7 @@
         }
         it.el.style.display = '';
         it.el.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px) translate(-50%,-50%)';
-      });
+      }
     }
   }
 

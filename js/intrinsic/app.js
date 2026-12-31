@@ -1,4 +1,4 @@
-/* Intrinsic Geometry page: state, controls, experiments and the tensor panel. */
+/* Intrinsic Geometry page: state, controls, experiments (Measurements tab) and the tensor panel. */
 (function () {
   'use strict';
   const CV = window.CV;
@@ -22,7 +22,7 @@
   const state = {
     spaceId: null, space: null, point: [0, 0],
     axes: [0, 1], display: 'chart', view: '2d', viewR: null,
-    bg: 'K', showGrid: true, showTissot: false,
+    bg: 'K', showGrid: true, showTissot: false, showNormal: false,
     geoOn: true, geoInit: 'dir', geoMode: 'single', psi: 60, T: 3, fanN: 18, transport: true, chi: 90,
     vcomp: [0, 0], norm: 'none', solve: 0,
     loopOn: false, loopType: 'rect', ha: 0.4, hb: 0.4,
@@ -150,9 +150,10 @@
           sp.setParam(k, v);
           clampPoint();
           syncPointRows();
-          if (sp.embedded && state.view === '3d') embed.rebuild(state, false);
+          if (sp.embedded && state.view === '3d') embedDirty = true;
           schedule(!final);
-          if (final || state.mode === 'num') renderPanel();
+          if (final) renderPanel();
+          else if (state.mode === 'num' || state.tab === 'experiments') renderPanelSoon();
         }
       });
       row.append(lab, nf.el);
@@ -229,7 +230,7 @@
     if (state.geoInit === 'comp') clearGeoEx();
     if (state.space.n > 2) chart.request(); // background depends on the other coordinates
     schedule(fast);
-    if (state.mode === 'num' || state.tab === 'experiments') renderPanelSoon();
+    if (state.mode === 'num' || state.tab === 'experiments' || (state.tab === 'metric' && state.space.embedded)) renderPanelSoon(); // the forms block shows values at P
     updateHud();
   }
 
@@ -250,6 +251,8 @@
     bg.value = state.bg;
     $('t-grid').checked = state.showGrid;
     $('t-tissot').checked = state.showTissot;
+    $('w-normal').classList.toggle('hidden', !sp.embedded); // a normal needs the surrounding R³
+    $('t-normal').checked = state.showNormal;
   }
   function updateAxesHint() {
     const sp = state.space;
@@ -365,13 +368,7 @@
     if (spec.error) { R.curve = { error: spec.error }; return; }
     const c = CV.curves.analyse(sp, spec, state.fast ? 200 : 500);
     R.curve = c;
-    if (!c.error) {
-      R.curveAt = CV.curves.at(c, state.curveQ);
-      // reference magnitude for drawing curvature vectors in proportion along the curve
-      let kmax = 0;
-      c.frames.forEach(f => { if (f.ok) kmax = Math.max(kmax, sp.embedded ? f.kappa : Math.abs(f.kgInt)); });
-      c.kref = kmax || 1;
-    }
+    if (!c.error) R.curveAt = CV.curves.at(c, state.curveQ);
   }
 
   /** Move only the marker (no recomputation of the curve). */
@@ -381,7 +378,7 @@
     if (R.curve && !R.curve.error) R.curveAt = CV.curves.at(R.curve, state.curveQ);
     $('cv-q').value = Math.round(state.curveQ * 1000);
     chart.request();
-    if (state.view === '3d') embed.update(state);
+    if (state.view === '3d') embed.updateCurveMarker(state);
     drawCurvePlot();
     if (state.tab === 'experiments') renderPanelSoon();
   }
@@ -475,7 +472,12 @@
     $('seg-view').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     chart.setActive(v === '2d');
     embed.setActive(v === '3d');
-    if (v === '3d') { embed.rebuild(state, !embed._built || embed._builtFor !== sp.id); embed._built = true; embed._builtFor = sp.id; embed.update(state); }
+    if (v === '3d') {
+      embedDirty = false;
+      embed.rebuild(state, !embed._built || embed._builtFor !== sp.id, false);
+      embed._built = true; embed._builtFor = sp.id;
+      embed.update(state);
+    }
     $('hud-hint').innerHTML = v === '3d'
       ? 'drag to orbit · right-drag to pan · scroll to zoom · double-click the surface to move P'
       : 'Drag <b>P</b> or the yellow handle · double-click to move P · drag to pan · scroll to zoom';
@@ -485,12 +487,17 @@
   }
 
   /* ========================================================= computation */
-  let rafPending = false, fineTimer = null;
+  let rafPending = false, fineTimer = null, embedDirty = false;
   function schedule(fast) {
     state.fast = !!fast;
     if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; compute(); }); }
     clearTimeout(fineTimer);
-    if (fast) fineTimer = setTimeout(() => { state.fast = false; compute(); renderPanelSoon(); }, 280);
+    if (fast) fineTimer = setTimeout(() => {
+      state.fast = false;
+      if (state.view === '3d' && embed._lastFast) embedDirty = true;
+      compute();
+      renderPanelSoon();
+    }, 240);
   }
 
   function dirVector(frame, ang) { return frame[0].map((x, i) => Math.cos(ang) * x + Math.sin(ang) * frame[1][i]); }
@@ -547,17 +554,24 @@
     drawCurvePlot();
     if (state.tab === 'experiments') renderPanelSoon();
     chart.request();
-    if (state.view === '3d') embed.update(state);
+    if (state.view === '3d') {
+      if (embedDirty && sp.embedded) { embedDirty = false; embed.rebuild(state, false, state.fast); }
+      embed.update(state);
+    }
     updateHud();
   }
 
   /* ============================================================== HUDs */
   function updateHud() {
     const sp = state.space;
-    const r = sp.metric.at(state.point);
     const names = sp.cnames.map(CV.uniName).join(', ');
     let curv = '';
-    if (r.ok) curv = sp.n === 2 ? 'K = ' + plain(r.K, 4) : 'R = ' + plain(r.scalar, 4);
+    if (sp.n === 2) {
+      if (sp.metric.gamma(state.point).ok) curv = 'K = ' + plain(sp.curvatureFn('K').f(state.point), 4);
+    } else {
+      const r = sp.metric.at(state.point);
+      if (r.ok) curv = 'R = ' + plain(r.scalar, 4);
+    }
     $('hud-point').innerHTML = 'P(' + names + ') = (' + state.point.map(v => plain(v, 4)).join(', ') + ')' + (curv ? '<br>&nbsp;&nbsp;' + curv : '<br>&nbsp;&nbsp;<span class="warn">singular metric at P</span>');
   }
 
@@ -571,6 +585,7 @@
     }
     if (state.loopOn && sp.n === 2) row('#a78bfa', 'loop and transported vector (start dashed white, end pink)');
     if (state.showTissot && state.view === '2d') row('rgba(125,211,252,0.8)', 'metric ellipses g(du,du) = ε²');
+    if (state.showNormal && sp.embedded && state.view === '3d') row(CV.NORMAL_COL, 'unit normal N at P');
     if (state.curveOn && sp.n === 2) {
       row(CC().curve, 'the curve and its marker');
       if (sp.embedded && state.view === '3d') {
@@ -629,14 +644,18 @@
     if (state.tab === 'experiments') { showProgress(false); body.innerHTML = experimentsHtml(); fitMath(body); return; }
     const alg = state.mode === 'alg';
     const need = state.tab === 'metric' ? 'basic' : state.tab === 'curvature' ? 'curvature' : 'christoffel';
-    let sym = null, basic = null;
+    const wantForms = state.tab === 'metric' && sp.embedded;
+    let sym = null, basic = null, fsym = null;
     if (alg) {
       const S = sp._sym || {};
-      const cached = S[need] && S[need].__done && S.basic && S.basic.__done;
+      const cached = S[need] && S[need].__done && S.basic && S.basic.__done && (!wantForms || (S.forms && S.forms.__done));
       if (!cached) { showProgress(true, 0); if (body.dataset.sp !== sp.id) body.innerHTML = ''; }
       try {
         basic = await sp.symbolic('basic', fr => { if (token === panelToken && need === 'basic') showProgress(true, fr, 'metric'); });
         sym = need === 'basic' ? basic : await sp.symbolic(need, (fr, l) => { if (token === panelToken) showProgress(true, fr, l); });
+        if (wantForms) {
+          try { fsym = await sp.symbolic('forms', (fr, l) => { if (token === panelToken) showProgress(true, fr, l); }); } catch (e) { console.error(e); fsym = null; }
+        }
       } catch (e) {
         console.error(e);
         if (token !== panelToken) return;
@@ -660,17 +679,21 @@
       return;
     }
     if (state.tab === 'metric') {
-      html += block('Metric tensor', 'g<sub>ij</sub> = g(∂<sub>i</sub>, ∂<sub>j</sub>), rows and columns ordered ' + texStr(order) + '. ' +
+      // 2D: the metric tensor is the first fundamental form (a_αβ = g_ij always) – shown once, as that form
+      const F = n === 2 ? formsHtml(alg, sym, fsym, ct) : null;
+      if (F) html += F.first;
+      else html += block('Metric tensor', 'g<sub>ij</sub> = g(∂<sub>i</sub>, ∂<sub>j</sub>), rows and columns ordered ' + texStr(order) + '. ' +
         (sp.embedded ? 'Induced by the embedding: g<sub>ij</sub> = E<sub>i</sub>·E<sub>j</sub>. ' : 'Given directly – no surrounding space is needed. ') + ptCap,
         texStr('g_{ij} = ' + (alg ? matTeX(sym.g.map(r => r.map(symTeX))) : numMat(num.g)), true) +
         texStr((alg ? CV.lineElementTeX(sp, sym.g) : 'ds^2\\big|_P = ' + lineNum(num.g, ct)), true));
       html += block('Conjugate metric tensor', 'g<sup>ij</sup>: g<sup>ij</sup>g<sub>jk</sub> = δ<sup>i</sup><sub>k</sub>.',
         texStr('g^{ij} = ' + (alg ? matTeX(sym.gi.map(r => r.map(symTeX))) : numMat(num.gi)), true) +
-        texStr('g = \\det(g_{ij}) = ' + (alg ? symTeX(sym.det) : fmt(num.det)), true));
+        (F ? '' : texStr('g = \\det(g_{ij}) = ' + (alg ? symTeX(sym.det) : fmt(num.det)), true)));
       const sg = sp.signature(u);
       html += block('Signature at P', sg.neg ? 'Indefinite metric: g(v, v) can be positive (timelike in the book’s convention), zero (null, light) or negative (spacelike). Geodesics need explicit initial velocities (“Components”).' :
         'Positive definite (Riemannian): lengths and angles as on a surface.',
         texStr('\\text{eigenvalues of } g_{ij}:\\ ' + sg.ev.map(v => fmt(v, 3)).join(',\\;') + '\\quad(' + '+'.repeat(sg.pos) + '-'.repeat(sg.neg) + ')', true));
+      if (F) html += F.rest;
     } else if (state.tab === 'christoffel') {
       let mats = '', allZero = true;
       for (let k = 0; k < n; k++) {
@@ -688,6 +711,72 @@
     if (token !== panelToken) return;
     body.innerHTML = html;
     fitMath(body);
+  }
+
+  /** Both fundamental forms of a 2D space: I always (it is g), II only for an embedded surface. */
+  function formsHtml(alg, sym, fsym, ct) {
+    const sp = state.space, u = state.point;
+    const du = ['d' + ct[0], 'd' + ct[1]];
+    const vecT = a => '\\left(' + a.join(',\\;') + '\\right)';
+    const numMat = M => matTeX(M.map(r => r.map(v => fmt(Math.abs(v) < 1e-12 ? 0 : v))));
+    // quadratic form c11 (du¹)² + 2 c12 du¹du² + c22 (du²)², symbolic (nodes) or numeric
+    const quad = (M, isSym, name) => {
+      const t = [];
+      for (let p = 0; p < 2; p++) for (let q = p; q < 2; q++) {
+        let c;
+        if (isSym) {
+          const nd = M[p][q];
+          if (CV.isZeroNode(nd)) continue;
+          const st = symTeX(nd);
+          const one = nd.type === 'ConstantNode' && nd.value === 1;
+          const needPar = /[+-]/.test(st.replace(/^-/, '')) && !/^\\dfrac/.test(st);
+          c = (p !== q ? '2' : '') + (one ? '' : (needPar ? '\\left(' + st + '\\right)' : st));
+        } else {
+          const v = M[p][q] * (p === q ? 1 : 2);
+          if (Math.abs(v) < 1e-12) continue;
+          c = fmt(v);
+        }
+        t.push(c + '\\,' + (p === q ? '(' + du[p] + ')^2' : du[0] + '\\,' + du[1]));
+      }
+      return name + ' = ' + (t.length ? t.join(' + ').replace(/\+ -/g, '- ') : '0');
+    };
+    const f = sp.embedded ? sp.forms(u) : null;
+    const num = alg ? null : sp.metric.at(u);
+    const aM = alg ? sym.g : num.g;
+    const first = block('Metric tensor = first fundamental form',
+      'g<sub>ij</sub> = g(∂<sub>i</sub>, ∂<sub>j</sub>) = a<sub>αβ</sub>, rows and columns ordered ' + texStr('(' + ct.join(',\\,') + ')') + '. On a 2D space the metric tensor <i>is</i> the first fundamental form I = a<sub>αβ</sub> du<sup>α</sup>du<sup>β</sup> = ds² – lengths, angles and areas on the surface. ' +
+      (sp.embedded ? 'Induced by the embedding: a<sub>αβ</sub> = E<sub>α</sub>·E<sub>β</sub>, E<sub>α</sub> = ∂r/∂u<sup>α</sup>. ' : 'Given directly – no surrounding space is needed. ') +
+      (alg ? 'Exact expressions (parameters kept symbolic).' : 'Values at P = (' + u.map(v => plain(v, 4)).join(', ') + ').'),
+      texStr('g_{ij} = a_{\\alpha\\beta} = ' + (alg ? matTeX(aM.map(r => r.map(symTeX))) : numMat(aM)), true) +
+      texStr('ds^2' + (alg ? '' : '\\big|_P') + ' = ' + quad(aM, alg, '\\mathrm{I}'), true) +
+      texStr('g = a = \\det(a_{\\alpha\\beta}) = ' + (alg ? symTeX(sym.det) : fmt(num.det)), true));
+    let html = '';
+    const out = () => ({ first, rest: html });
+    if (!sp.embedded) {
+      html += block('Second fundamental form', 'Not defined: b<sub>αβ</sub> = N·∂²r/∂u<sup>α</sup>∂u<sup>β</sup> needs a surrounding space and a normal N. This space is given by its metric only – define it by an embedding r(u, v) (editor) to get II, the normal and the mean curvature.', '');
+      return out();
+    }
+    if (!f || !f.ok) { html += block('Second fundamental form', 'No tangent plane at P (E₁ × E₂ = 0) – move P.', '', 'err'); return out(); }
+    const symOK = alg && fsym;
+    const N = symOK ? vecT(fsym.N.map(symTeX)) : vecT(f.N.map(v => fmt(v)));
+    html += block('Unit normal', 'N = (E<sub>1</sub> × E<sub>2</sub>)/|E<sub>1</sub> × E<sub>2</sub>| = (E<sub>1</sub> × E<sub>2</sub>)/√a. Its orientation fixes the sign of b<sub>αβ</sub> and H (not of K).' + (alg && !fsym ? ' Symbolic form unavailable – values at P.' : ''),
+      texStr('\\mathbf N = ' + N, true));
+    const bM = symOK ? fsym.b : f.b;
+    html += block('Second fundamental form',
+      'II = b<sub>αβ</sub> du<sup>α</sup>du<sup>β</sup>, b<sub>αβ</sub> = N·∂²r/∂u<sup>α</sup>∂u<sup>β</sup> = −E<sub>α</sub>·∂N/∂u<sup>β</sup> – how fast the surface bends away from its tangent plane. The normal curvature in a direction du is κ<sub>(n)</sub> = II/I.' + (symOK ? ' Exact.' : ' At P.'),
+      texStr('b_{\\alpha\\beta} = ' + (symOK ? matTeX(bM.map(r => r.map(symTeX))) : numMat(bM)), true) +
+      texStr(quad(bM, !!symOK, '\\mathrm{II}'), true));
+    let cur = '';
+    if (symOK) {
+      cur += texStr('K = \\frac{b}{a} = \\frac{b_{11}b_{22}-b_{12}^2}{a} = ' + symTeX(fsym.K), true);
+      cur += texStr('H = \\tfrac12\\,a^{\\alpha\\beta}b_{\\alpha\\beta} = ' + symTeX(fsym.H), true);
+    }
+    const Kint = sp.metric.gaussK(u);
+    cur += texStr('\\text{at } P:\\; K = ' + fmt(f.K) + ',\\; H = ' + fmt(f.H) + ',\\; \\kappa_1 = ' + fmt(f.k1) + ',\\; \\kappa_2 = ' + fmt(f.k2), true);
+    cur += texStr('\\frac{R_{1212}}{a}\\Big|_P = ' + fmt(Kint) + '\\quad(\\text{from } a_{\\alpha\\beta}\\text{ only})', true);
+    html += block('Curvatures from the two forms',
+      'K = b/a and H = ½a<sup>αβ</sup>b<sub>αβ</sub>; κ<sub>1,2</sub> = H ± √(H² − K) are the principal curvatures. Theorema Egregium: K from the second form equals R<sub>1212</sub>/a computed from the first form alone (Curvature tab).', cur);
+    return out();
   }
 
   function lineNum(g, ct) {
@@ -761,7 +850,7 @@
     const cyc = cyclicCoords(sp);
     if (cyc.length) {
       const items = cyc.map(k => texStr('p_{' + ct[k] + '} = g_{{' + ct[k] + '}j}\\,\\dot u^{j} = \\text{const}', true)).join('');
-      html += block('First integrals', 'The metric does not depend on ' + cyc.map(k => texStr(ct[k])).join(', ') + ', so the conjugate momenta are conserved along every geodesic (and g(u̇, u̇) itself always is). For Schwarzschild these are the energy (t) and the angular momentum (φ). Their values along the current geodesic are in the Experiments tab.', items);
+      html += block('First integrals', 'The metric does not depend on ' + cyc.map(k => texStr(ct[k])).join(', ') + ', so the conjugate momenta are conserved along every geodesic (and g(u̇, u̇) itself always is). For Schwarzschild these are the energy (t) and the angular momentum (φ). Their values along the current geodesic are in the Measurements tab.', items);
     }
     return html;
   }
@@ -930,6 +1019,8 @@
     $('bg-select').addEventListener('change', e => { state.bg = e.target.value; chart.request(); });
     tog('t-grid', v => { state.showGrid = v; chart.request(); });
     tog('t-tissot', v => { state.showTissot = v; chart.request(); renderLegend(); });
+    // the normal exists only in R³: turning it on from the chart switches to the 3D view
+    tog('t-normal', v => { state.showNormal = v; if (v && state.view !== '3d') setView('3d'); else if (state.view === '3d') embed.update(state); renderLegend(); });
     $('btn-reset-view').addEventListener('click', () => { chart.resetView(state); if (state.view === '3d') embed.rebuild(state, true); });
     $('btn-reset').addEventListener('click', () => {
       const sp = state.space;
@@ -989,7 +1080,7 @@
     $('cv-q').addEventListener('input', e => setMarker(+e.target.value / 1000));
     $('cv-play').addEventListener('click', () => togglePlay());
     [['frenet', 'cvFrenet'], ['split', 'cvSplit'], ['osc', 'cvOsc'], ['plane', 'cvPlane']].forEach(([k, key]) =>
-      tog('t-cv-' + k, v => { state[key] = v; renderLegend(); chart.request(); if (state.view === '3d') embed.update(state); }));
+      tog('t-cv-' + k, v => { state[key] = v; renderLegend(); chart.request(); if (state.view === '3d') embed.updateCurveMarker(state); }));
     $('curve-plot').addEventListener('pointerdown', ev => {
       const R = state.results;
       if (!R || !R.curve || R.curve.error) return;

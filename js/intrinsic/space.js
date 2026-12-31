@@ -122,8 +122,8 @@
       if (def.embed) {
         if (n !== 2) throw new Error('An embedding r(u, v) needs exactly 2 coordinates');
         if (def.embed.length !== 3) throw new Error('An embedding needs x, y and z');
-        this.X = def.embed.map((s, a) => parse(s, ['x', 'y', 'z'][a]));
-        this.dX = this.X.map(x => this.cnames.map(c => math.derivative(x, c, { simplify: false })));
+        this.X = def.embed.map((s, a) => CV.cleanNode(parse(s, ['x', 'y', 'z'][a])));
+        this.dX = this.X.map(x => this.cnames.map(c => CV.cleanNode(math.derivative(x, c, { simplify: false }))));
         // induced metric a_ij = sum_a dX^a/du^i dX^a/du^j (raw, simplified later on demand)
         this.gRaw = [...Array(n)].map((_, i) => [...Array(n)].map((__, j) => {
           const t = [];
@@ -131,7 +131,7 @@
             if (isZ(this.dX[a][i]) || isZ(this.dX[a][j])) continue;
             t.push(par(this.dX[a][i]) + '*' + par(this.dX[a][j]));
           }
-          return t.length ? P(t.join('+')) : CV.ZERO;
+          return t.length ? CV.cleanNode(P(t.join('+'))) : CV.ZERO;
         }));
         const vm = CV.jsVarMap(this.names);
         const decl = this.names.map((nm, k) => 'const _v' + k + '=V[' + k + '];').join('');
@@ -141,7 +141,7 @@
         // second derivatives d²r/du^α du^β (packed per axis: 11, 12, 22) for curves on the surface
         const hparts = [];
         for (let a = 0; a < 3; a++) for (const [i, j] of [[0, 0], [0, 1], [1, 1]]) {
-          const d = isZ(this.dX[a][i]) ? CV.ZERO : math.derivative(this.dX[a][i], this.cnames[j], { simplify: false });
+          const d = isZ(this.dX[a][i]) ? CV.ZERO : CV.cleanNode(math.derivative(this.dX[a][i], this.cnames[j], { simplify: false }));
           hparts.push(isZ(d) ? '0' : CV.toJS(d, vm));
         }
         /* eslint-disable no-new-func */
@@ -281,12 +281,30 @@
       }
       if (!out) {
         const m = this.metric;
-        out = { symbolic: false, f: mode === 'K' ? (u => m.gaussK(u)) : mode === 'kretschmann'
-          ? (u => { const r = m.at(u, { kretschmann: true }); return r.ok ? r.kretschmann : NaN; })
-          : (u => { const r = m.at(u); return r.ok ? r.scalar : NaN; }) };
+        out = { symbolic: false, f: mode === 'K'
+          ? (this.embedded ? (u => this.formsK(u)) : (u => m.gaussK(u)))
+          : mode === 'kretschmann'
+            ? (u => { const r = m.at(u, { kretschmann: true }); return r.ok ? r.kretschmann : NaN; })
+            : (u => { const r = m.at(u); return r.ok ? r.scalar : NaN; }) };
       }
       this._cfn[key] = out;
       return out;
+    }
+
+    /** Fast Gaussian curvature K = det(b)/det(a) for embedded surfaces (uses 1st & 2nd derivs of r, zero allocations). */
+    formsK(u) {
+      const V = this._V;
+      for (let i = 0; i < this.n; i++) V[i] = u[i];
+      for (let k = 0; k < this.pvals.length; k++) V[this.n + k] = this.pvals[k];
+      const d = this._jac(V), h = this._hess(V);
+      const e0x = d[0], e1x = d[1], e0y = d[2], e1y = d[3], e0z = d[4], e1z = d[5];
+      const cx = e0y * e1z - e0z * e1y, cy = e0z * e1x - e0x * e1z, cz = e0x * e1y - e0y * e1x;
+      const A = cx * cx + cy * cy + cz * cz; // |E_1 x E_2|^2 = det(a)
+      if (!(A > 0) || !Number.isFinite(A)) return NaN;
+      const bt00 = cx * h[0] + cy * h[3] + cz * h[6];
+      const bt01 = cx * h[1] + cy * h[4] + cz * h[7];
+      const bt11 = cx * h[2] + cy * h[5] + cz * h[8];
+      return (bt00 * bt11 - bt01 * bt01) / (A * A);
     }
 
     /** Embedding: second derivatives r_αβ (Cartesian 3-vectors) at u, as [[r11, r12], [r12, r22]]. */
@@ -297,6 +315,27 @@
       const d = this._hess(V);
       const v = q => [d[q], d[3 + q], d[6 + q]];
       return [[v(0), v(1)], [v(1), v(2)]];
+    }
+
+    /**
+     * Embedding: both fundamental forms at u. a_αβ = E_α·E_β (first), N = (E_1 × E_2)/|E_1 × E_2|,
+     * b_αβ = N·∂²r/∂u^α∂u^β (second), K = det b / det a, H = ½ a^αβ b_αβ, principal κ₁ ≥ κ₂.
+     */
+    forms(u) {
+      const E = this.jac(u), Hs = this.hess(u);
+      const C = [E[0][1] * E[1][2] - E[0][2] * E[1][1], E[0][2] * E[1][0] - E[0][0] * E[1][2], E[0][0] * E[1][1] - E[0][1] * E[1][0]];
+      const d3 = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+      const L = Math.sqrt(d3(C, C));
+      if (!(L > 0) || !Number.isFinite(L)) return { ok: false };
+      const N = C.map(x => x / L);
+      const a = [[d3(E[0], E[0]), d3(E[0], E[1])], [d3(E[1], E[0]), d3(E[1], E[1])]];
+      const b = [[d3(Hs[0][0], N), d3(Hs[0][1], N)], [d3(Hs[1][0], N), d3(Hs[1][1], N)]];
+      const A = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+      const B = b[0][0] * b[1][1] - b[0][1] * b[1][0];
+      const K = B / A;
+      const H = (a[1][1] * b[0][0] - 2 * a[0][1] * b[0][1] + a[0][0] * b[1][1]) / (2 * A);
+      const sq = Math.sqrt(Math.max(0, H * H - K));
+      return { ok: true, E, N, a, b, A, B, K, H, k1: H + sq, k2: H - sq };
     }
 
     _samples(count, seed) {
@@ -316,7 +355,7 @@
       return out;
     }
 
-    /** Lazy symbolic tensors: 'basic' (g, g^-1, det), 'christoffel', 'curvature'. */
+    /** Lazy symbolic tensors: 'basic' (g, g^-1, det), 'christoffel', 'curvature', 'forms' (embedded surfaces: N, b_αβ, K, H). */
     symbolic(part, onProgress) {
       if (!this._sym) this._sym = {};
       const S = this._sym;
@@ -336,6 +375,8 @@
             await new Promise(r => setTimeout(r, 0));
           }
           const { det, gi, diag } = symInverse(g, simp);
+          // upgrade numeric metric to the simplified symbolic g (orders of magnitude smaller/faster _f1, _f2)
+          try { this.metric.recompile(g); } catch (e) { /* keep original compiled metric */ }
           if (onProgress) onProgress(1, 'inverse metric');
           return { g, gi, det, diag };
         })();
@@ -343,6 +384,48 @@
         job = (async () => {
           const b = await this.symbolic('basic');
           return CV.tensor.christoffelSym({ g: b.g, gi: b.gi, cnames: this.cnames, ctx, onProgress });
+        })();
+      } else if (part === 'forms') {
+        // embedded surfaces: unit normal and the second fundamental form (the first one is g itself)
+        job = (async () => {
+          if (!this.embedded) throw new Error('No embedding: the second fundamental form does not exist');
+          const B = await this.symbolic('basic');
+          const e = this.dX, cn = this.cnames;
+          const tick = () => new Promise(r => setTimeout(r, 0));
+          const total = 8;
+          let done = 0;
+          const step = async lbl => { done++; if (onProgress) onProgress(done / total, lbl); await tick(); };
+          const C = [[1, 2], [2, 0], [0, 1]].map(([p, q]) => {
+            const t = [];
+            if (!isZ(e[p][0]) && !isZ(e[q][1])) t.push('+' + par(e[p][0]) + '*' + par(e[q][1]));
+            if (!isZ(e[q][0]) && !isZ(e[p][1])) t.push('-' + par(e[q][0]) + '*' + par(e[p][1]));
+            return t.length ? simp(P(t.join(''))) : CV.ZERO;
+          });
+          await step('normal');
+          const sqrtA = simp(P('sqrt(' + par(B.det) + ')'));
+          const Bt = [[null, null], [null, null]];
+          for (let p = 0; p < 2; p++) for (let q = p; q < 2; q++) {
+            const t = [];
+            for (let ax = 0; ax < 3; ax++) {
+              if (isZ(C[ax]) || isZ(e[ax][p])) continue;
+              const dd = math.derivative(e[ax][p], cn[q], { simplify: false });
+              if (isZ(dd)) continue;
+              t.push(par(C[ax]) + '*' + par(dd));
+            }
+            Bt[p][q] = Bt[q][p] = t.length ? simp(P(t.join('+'))) : CV.ZERO;
+            await step('second form');
+          }
+          const over = x => (isZ(x) ? CV.ZERO : simp(P(par(x) + '/' + par(sqrtA))));
+          const N = C.map(over);
+          await step('unit normal');
+          const b = Bt.map(r => r.map(over));
+          await step('second form');
+          const g = B.g, zb = x => (isZ(x) ? '0' : par(x));
+          const K = simp(P('(' + zb(Bt[0][0]) + '*' + zb(Bt[1][1]) + '-' + zb(Bt[0][1]) + '^2)/' + par(B.det) + '^2'));
+          await step('K');
+          const H = simp(P('(' + par(g[1][1]) + '*' + zb(b[0][0]) + '-2*' + par(g[0][1]) + '*' + zb(b[0][1]) + '+' + par(g[0][0]) + '*' + zb(b[1][1]) + ')/(2*' + par(B.det) + ')'));
+          await step('H');
+          return { N, b, K, H, sqrtA };
         })();
       } else {
         job = (async () => {
